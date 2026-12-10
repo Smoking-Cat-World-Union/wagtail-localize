@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The translation editor's segment headings show the whole path of nested blocks, separated by arrows like the admin breadcrumbs, instead of only the first nested block's label. Segments inside a StreamBlock or StructBlock nested in another block now say which block they belong to.
+
 ### Fixed
 
 - The translation editor's page, image and document choosers no longer hang on "Fetching ... information" under Wagtail 8.1, which removed the internal admin API they queried. wagtail-localize now serves these lookups itself.
