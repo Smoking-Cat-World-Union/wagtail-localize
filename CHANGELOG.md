@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A "Hide translated" switch in the translation editor header. It hides everything with nothing left to do: translated strings, synchronised values without a failed override, and related objects with a complete translation. Untranslated, errored and still saving segments stay in view, and so does any segment being edited. The list is filtered when the switch is flipped, so a segment translated meanwhile stays visible. The browser remembers the switch in localStorage.
+
 ### Changed
 
 - The translation editor's segment headings show the whole path of nested blocks, separated by arrows like the admin breadcrumbs, instead of only the first nested block's label. Segments inside a StreamBlock or StructBlock nested in another block now say which block they belong to.

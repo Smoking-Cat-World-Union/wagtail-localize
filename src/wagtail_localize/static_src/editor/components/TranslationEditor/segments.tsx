@@ -189,6 +189,11 @@ interface SingleLineTextAreaProps {
     focusOnMount?: boolean;
 }
 
+// String, synchronised value and related object segments come from separate
+// tables, so their ids overlap. This identifies a segment across all types.
+export const segmentKey = (segment: Segment): string =>
+    `${segment.type}-${segment.id}`;
+
 const StyledTextArea = styled.textarea`
     border: none;
     border-radius: 0.3125rem;
@@ -994,7 +999,7 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
                     case 'string': {
                         return (
                             <EditorStringSegment
-                                key={segment.id}
+                                key={segmentKey(segment)}
                                 segment={segment}
                                 translation={stringTranslations.get(segment.id)}
                                 isLocked={isLocked}
@@ -1010,6 +1015,7 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
                     case 'synchronised_value': {
                         return (
                             <EditorSynchronisedValueSegment
+                                key={segmentKey(segment)}
                                 adminBaseUrl={adminBaseUrl}
                                 segment={segment}
                                 override={segmentOverrides.get(segment.id)}
@@ -1025,7 +1031,12 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
                         );
                     }
                     case 'related_object': {
-                        return <EditorRelatedObjectSegment segment={segment} />;
+                        return (
+                            <EditorRelatedObjectSegment
+                                key={segmentKey(segment)}
+                                segment={segment}
+                            />
+                        );
                     }
                 }
             });
