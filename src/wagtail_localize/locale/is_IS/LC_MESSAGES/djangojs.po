@@ -159,3 +159,9 @@ msgstr "Hlaða upp þýddri PO skrá til að senda inn þýðingar"
 
 msgid "Uses %s version"
 msgstr "Notar útgáfu %s"
+
+msgid "Hide translated"
+msgstr "Fela þýtt"
+
+msgid "All segments are translated."
+msgstr "Allir hlutar eru þýddir."

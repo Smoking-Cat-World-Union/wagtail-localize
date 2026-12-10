@@ -74,3 +74,9 @@ msgstr "حذف قفل"
 
 msgid "Unpublish"
 msgstr "لغو انتشار"
+
+msgid "Hide translated"
+msgstr "پنهان کردن ترجمه‌شده‌ها"
+
+msgid "All segments are translated."
+msgstr "همه بخش‌ها ترجمه شده‌اند."

@@ -151,3 +151,9 @@ msgstr "Завантажити перекладений PO-файл, щоб зб
 
 msgid "Uses %s version"
 msgstr "Використовує версію %s"
+
+msgid "Hide translated"
+msgstr "Сховати перекладені"
+
+msgid "All segments are translated."
+msgstr "Усі сегменти перекладено."

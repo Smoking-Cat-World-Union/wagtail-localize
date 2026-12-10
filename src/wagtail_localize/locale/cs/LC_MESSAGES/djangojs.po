@@ -124,3 +124,9 @@ msgstr "Nahrát přeložený PO soubor pro akceptování překladu"
 
 msgid "Uses %s version"
 msgstr "Používá %s verzi"
+
+msgid "Hide translated"
+msgstr "Skrýt přeložené"
+
+msgid "All segments are translated."
+msgstr "Všechny úseky jsou přeložené."

@@ -158,3 +158,9 @@ msgstr "Lefordított PO fájl feltöltése a fordítás frissítéséhez"
 
 msgid "Uses %s version"
 msgstr "%s verziót használ"
+
+msgid "Hide translated"
+msgstr "Lefordítottak elrejtése"
+
+msgid "All segments are translated."
+msgstr "Minden rész le van fordítva."

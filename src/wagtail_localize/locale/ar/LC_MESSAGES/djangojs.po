@@ -161,3 +161,9 @@ msgstr "رفع ملف PO المترجم لإرسال الترجمات"
 
 msgid "Uses %s version"
 msgstr "يستخدم الإصدار %s"
+
+msgid "Hide translated"
+msgstr "إخفاء المقاطع المترجمة"
+
+msgid "All segments are translated."
+msgstr "جميع المقاطع مترجمة."

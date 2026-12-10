@@ -18,3 +18,9 @@ msgstr "Yadda saxla"
 
 msgid "Unpublish"
 msgstr "Dərc etməmək"
+
+msgid "Hide translated"
+msgstr "Tərcümə olunanları gizlət"
+
+msgid "All segments are translated."
+msgstr "Bütün seqmentlər tərcümə olunub."

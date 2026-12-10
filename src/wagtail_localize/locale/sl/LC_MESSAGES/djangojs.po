@@ -160,3 +160,9 @@ msgstr "Naložite prevedeno datoteko PO, da objavite prevode"
 
 msgid "Uses %s version"
 msgstr "Uporabi %s različico"
+
+msgid "Hide translated"
+msgstr "Skrij prevedene"
+
+msgid "All segments are translated."
+msgstr "Vsi segmenti so prevedeni."

@@ -50,3 +50,9 @@ msgstr "Iriti"
 
 msgid "Unpublish"
 msgstr "whakakore te whakaputa"
+
+msgid "Hide translated"
+msgstr "Huna i ngā mea kua whakamāoritia"
+
+msgid "All segments are translated."
+msgstr "Kua whakamāoritia ngā wāhanga katoa."

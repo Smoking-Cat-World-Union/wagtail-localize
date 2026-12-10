@@ -68,3 +68,9 @@ msgstr "ތަޅު ހުޅުވާ"
 
 msgid "Unpublish"
 msgstr "އަންޕަބްލިޝް ކޮށްލާ"
+
+msgid "Hide translated"
+msgstr "ތަރުޖަމާ ކުރެވިފައިވާ ބައިތައް ފޮރުވާ"
+
+msgid "All segments are translated."
+msgstr "ހުރިހާ ބައިތަކެއް ވެސް ތަރުޖަމާ ކުރެވިފައިވޭ."

@@ -42,3 +42,9 @@ msgstr "正在保存"
 
 msgid "Unpublish"
 msgstr "取消发布"
+
+msgid "Hide translated"
+msgstr "隐藏已翻译"
+
+msgid "All segments are translated."
+msgstr "所有片段均已翻译。"

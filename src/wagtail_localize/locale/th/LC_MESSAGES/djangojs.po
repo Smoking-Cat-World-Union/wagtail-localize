@@ -51,3 +51,9 @@ msgstr "เซฟ,เก็บข้อมูล"
 
 msgid "Unpublish"
 msgstr "ยกเลิกประกาศ"
+
+msgid "Hide translated"
+msgstr "ซ่อนส่วนที่แปลแล้ว"
+
+msgid "All segments are translated."
+msgstr "แปลครบทุกส่วนแล้ว"

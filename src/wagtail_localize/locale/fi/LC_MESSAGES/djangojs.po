@@ -128,3 +128,9 @@ msgstr "Lähetä PO-tiedosto"
 
 msgid "Upload translated PO file to submit translations"
 msgstr "Lähetä käännetty PO-tiedosto lähettääksesi käännökset"
+
+msgid "Hide translated"
+msgstr "Piilota käännetyt"
+
+msgid "All segments are translated."
+msgstr "Kaikki segmentit on käännetty."

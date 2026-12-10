@@ -160,3 +160,9 @@ msgstr "Transférer un fichier PO traduit afin de mettre à jour les traductions
 
 msgid "Uses %s version"
 msgstr "Utiliser la version %s"
+
+msgid "Hide translated"
+msgstr "Masquer les segments traduits"
+
+msgid "All segments are translated."
+msgstr "Tous les segments sont traduits."

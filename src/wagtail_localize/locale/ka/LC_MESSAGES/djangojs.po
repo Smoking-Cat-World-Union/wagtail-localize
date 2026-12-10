@@ -26,3 +26,9 @@ msgstr "ამ გვერდის რედაქტირება"
 
 msgid "Save"
 msgstr "შენახვა"
+
+msgid "Hide translated"
+msgstr "თარგმნილების დამალვა"
+
+msgid "All segments are translated."
+msgstr "ყველა სეგმენტი თარგმნილია."

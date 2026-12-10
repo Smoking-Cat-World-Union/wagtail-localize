@@ -157,3 +157,9 @@ msgstr "Subir arquivo PO traducido para enviar traduccións"
 
 msgid "Uses %s version"
 msgstr "Usa a versión %s"
+
+msgid "Hide translated"
+msgstr "Agochar os traducidos"
+
+msgid "All segments are translated."
+msgstr "Todos os anacos están traducidos."

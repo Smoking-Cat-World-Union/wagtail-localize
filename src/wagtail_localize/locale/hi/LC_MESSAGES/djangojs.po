@@ -11,3 +11,9 @@ msgstr ""
 
 msgid "Save"
 msgstr "Save"
+
+msgid "Hide translated"
+msgstr "अनुवादित छिपाएँ"
+
+msgid "All segments are translated."
+msgstr "सभी खंडों का अनुवाद हो चुका है।"

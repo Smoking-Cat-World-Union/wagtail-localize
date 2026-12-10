@@ -68,3 +68,9 @@ msgstr "Otključavanje"
 
 msgid "Unpublish"
 msgstr "Odjavi"
+
+msgid "Hide translated"
+msgstr "Sakrij prevedene"
+
+msgid "All segments are translated."
+msgstr "Svi segmenti su prevedeni."

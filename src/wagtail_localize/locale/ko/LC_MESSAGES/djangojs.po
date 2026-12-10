@@ -74,3 +74,9 @@ msgstr "잠금 풀기"
 
 msgid "Unpublish"
 msgstr "게시 해제"
+
+msgid "Hide translated"
+msgstr "번역된 항목 숨기기"
+
+msgid "All segments are translated."
+msgstr "모든 세그먼트가 번역되었습니다."

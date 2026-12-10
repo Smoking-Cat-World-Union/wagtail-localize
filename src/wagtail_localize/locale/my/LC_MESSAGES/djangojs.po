@@ -17,3 +17,9 @@ msgstr "ပြင်ဆင်ပါ"
 
 msgid "Save"
 msgstr "သိမ်းဆည်းပါ"
+
+msgid "Hide translated"
+msgstr "ဘာသာပြန်ပြီးသားများကို ဖျောက်ထားပါ"
+
+msgid "All segments are translated."
+msgstr "အပိုင်းအားလုံးကို ဘာသာပြန်ပြီးပါပြီ။"

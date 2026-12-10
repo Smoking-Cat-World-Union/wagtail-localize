@@ -59,3 +59,9 @@ msgstr "Ava"
 
 msgid "Unpublish"
 msgstr "Tühista avaldamine"
+
+msgid "Hide translated"
+msgstr "Peida tõlgitud"
+
+msgid "All segments are translated."
+msgstr "Kõik segmendid on tõlgitud."

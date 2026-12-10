@@ -59,3 +59,9 @@ msgstr "Ukladám..."
 
 msgid "Unpublish"
 msgstr "Odpublikovať"
+
+msgid "Hide translated"
+msgstr "Skryť preložené"
+
+msgid "All segments are translated."
+msgstr "Všetky segmenty sú preložené."

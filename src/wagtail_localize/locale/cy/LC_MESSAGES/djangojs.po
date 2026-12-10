@@ -159,3 +159,9 @@ msgstr "Uwchlwythwch ffeil PO wedi'i chyfieithu i gyflwyno cyfieithiadau"
 
 msgid "Uses %s version"
 msgstr "Yn defnyddio fersiwn %s"
+
+msgid "Hide translated"
+msgstr "Cuddio'r rhai wedi'u cyfieithu"
+
+msgid "All segments are translated."
+msgstr "Mae pob segment wedi'i gyfieithu."

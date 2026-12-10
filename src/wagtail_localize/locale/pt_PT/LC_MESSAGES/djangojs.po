@@ -146,3 +146,9 @@ msgstr "Carregar ficheiro PO traduzido para enviar traduções"
 
 msgid "Uses %s version"
 msgstr "Utiliza a versão %s"
+
+msgid "Hide translated"
+msgstr "Ocultar traduzidos"
+
+msgid "All segments are translated."
+msgstr "Todos os segmentos estão traduzidos."

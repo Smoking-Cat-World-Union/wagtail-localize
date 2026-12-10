@@ -21,3 +21,9 @@ msgstr "Orrialde hau editatu"
 
 msgid "Preview"
 msgstr "Aurrikusi"
+
+msgid "Hide translated"
+msgstr "Itzulitakoak ezkutatu"
+
+msgid "All segments are translated."
+msgstr "Segmentu guztiak itzulita daude."

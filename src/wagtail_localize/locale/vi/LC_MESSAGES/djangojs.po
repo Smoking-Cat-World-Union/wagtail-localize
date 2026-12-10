@@ -83,3 +83,9 @@ msgstr "Mở khóa"
 
 msgid "Unpublish"
 msgstr "Thu hồi xuất bản"
+
+msgid "Hide translated"
+msgstr "Ẩn đoạn đã dịch"
+
+msgid "All segments are translated."
+msgstr "Tất cả các đoạn đã được dịch."

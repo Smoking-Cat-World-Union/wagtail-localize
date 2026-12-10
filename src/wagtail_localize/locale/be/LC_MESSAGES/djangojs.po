@@ -162,3 +162,9 @@ msgstr "Загрузіць перакладзены PO-файл для адпр�
 
 msgid "Uses %s version"
 msgstr "Выкарыстоўвае %s версію"
+
+msgid "Hide translated"
+msgstr "Схаваць перакладзеныя"
+
+msgid "All segments are translated."
+msgstr "Усе сегменты перакладзены."

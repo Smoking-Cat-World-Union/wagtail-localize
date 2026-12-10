@@ -64,3 +64,9 @@ msgstr "Buka kunci"
 
 msgid "Unpublish"
 msgstr "Batal Publikasi"
+
+msgid "Hide translated"
+msgstr "Sembunyikan yang sudah diterjemahkan"
+
+msgid "All segments are translated."
+msgstr "Semua segmen sudah diterjemahkan."

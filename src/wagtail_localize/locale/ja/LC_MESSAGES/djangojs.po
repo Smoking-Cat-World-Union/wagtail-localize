@@ -74,3 +74,9 @@ msgstr "ロックを解除"
 
 msgid "Unpublish"
 msgstr "非公開"
+
+msgid "Hide translated"
+msgstr "翻訳済みを非表示"
+
+msgid "All segments are translated."
+msgstr "全てのセグメントが翻訳済みです。"

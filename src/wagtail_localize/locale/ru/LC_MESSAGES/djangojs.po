@@ -163,3 +163,9 @@ msgstr "Загрузить переведенный PO файл для отпр�
 
 msgid "Uses %s version"
 msgstr "Используется %s версия"
+
+msgid "Hide translated"
+msgstr "Скрыть переведенные"
+
+msgid "All segments are translated."
+msgstr "Все сегменты переведены."

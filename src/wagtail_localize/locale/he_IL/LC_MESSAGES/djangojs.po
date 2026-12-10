@@ -48,3 +48,9 @@ msgstr "שמור"
 
 msgid "Unpublish"
 msgstr "ביטול פרסום"
+
+msgid "Hide translated"
+msgstr "הסתר מתורגמים"
+
+msgid "All segments are translated."
+msgstr "כל המקטעים מתורגמים."

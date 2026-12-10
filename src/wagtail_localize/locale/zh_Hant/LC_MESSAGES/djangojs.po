@@ -66,3 +66,9 @@ msgstr "解鎖"
 
 msgid "Unpublish"
 msgstr "取消發佈"
+
+msgid "Hide translated"
+msgstr "隱藏已翻譯"
+
+msgid "All segments are translated."
+msgstr "所有區段皆已翻譯。"

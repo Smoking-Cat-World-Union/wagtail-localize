@@ -158,3 +158,9 @@ msgstr "Încarcă fișier PO tradus pentru a trimite traduceri"
 
 msgid "Uses %s version"
 msgstr "Utilizează versiunea %s"
+
+msgid "Hide translated"
+msgstr "Ascunde segmentele traduse"
+
+msgid "All segments are translated."
+msgstr "Toate segmentele sunt traduse."

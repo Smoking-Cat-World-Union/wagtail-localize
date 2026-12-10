@@ -161,3 +161,9 @@ msgstr "Übersetzte PO Datei hochladen, um Übersetzungen abzusenden"
 
 msgid "Uses %s version"
 msgstr "Nutzt Version %s"
+
+msgid "Hide translated"
+msgstr "Übersetzte ausblenden"
+
+msgid "All segments are translated."
+msgstr "Alle Abschnitte sind übersetzt."

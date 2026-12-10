@@ -159,3 +159,9 @@ msgstr "Wgraj przetłumaczony plik PO do wysłanych tłumaczeń"
 
 msgid "Uses %s version"
 msgstr "Używa wersji %s "
+
+msgid "Hide translated"
+msgstr "Ukryj przetłumaczone"
+
+msgid "All segments are translated."
+msgstr "Wszystkie segmenty są przetłumaczone."

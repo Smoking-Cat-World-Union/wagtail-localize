@@ -11,3 +11,9 @@ msgstr ""
 
 msgid "Save"
 msgstr "சேமிக்கவும் "
+
+msgid "Hide translated"
+msgstr "மொழிபெயர்த்தவற்றை மறைக்கவும்"
+
+msgid "All segments are translated."
+msgstr "அனைத்துப் பகுதிகளும் மொழிபெயர்க்கப்பட்டுள்ளன."

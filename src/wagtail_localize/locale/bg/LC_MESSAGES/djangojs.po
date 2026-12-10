@@ -44,3 +44,9 @@ msgstr "Отключи"
 
 msgid "Unpublish"
 msgstr "Отмени публикуването"
+
+msgid "Hide translated"
+msgstr "Скрий преведените"
+
+msgid "All segments are translated."
+msgstr "Всички сегменти са преведени."

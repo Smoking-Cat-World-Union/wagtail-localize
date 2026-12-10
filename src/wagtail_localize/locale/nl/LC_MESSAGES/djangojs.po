@@ -161,3 +161,9 @@ msgstr "Upload vertaald PO-bestand om vertalingen te verzenden"
 
 msgid "Uses %s version"
 msgstr "Gebruikt %s versie"
+
+msgid "Hide translated"
+msgstr "Verberg vertaalde"
+
+msgid "All segments are translated."
+msgstr "Alle segmenten zijn vertaald."

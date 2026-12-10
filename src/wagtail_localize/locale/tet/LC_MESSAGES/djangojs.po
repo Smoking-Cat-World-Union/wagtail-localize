@@ -67,3 +67,9 @@ msgstr "Loke"
 
 msgid "Unpublish"
 msgstr "La publika "
+
+msgid "Hide translated"
+msgstr "Subar sira ne'ebé tradús ona"
+
+msgid "All segments are translated."
+msgstr "Segmentu sira hotu tradús ona."

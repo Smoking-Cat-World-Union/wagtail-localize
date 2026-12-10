@@ -157,3 +157,9 @@ msgstr "Pujar fitxer PO traduït per enviar les traduccions"
 
 msgid "Uses %s version"
 msgstr "Utilitza la versió %s"
+
+msgid "Hide translated"
+msgstr "Amagar els traduïts"
+
+msgid "All segments are translated."
+msgstr "Tots els segments estan traduïts."

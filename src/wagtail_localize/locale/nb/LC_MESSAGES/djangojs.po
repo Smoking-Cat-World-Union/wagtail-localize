@@ -70,3 +70,9 @@ msgstr "Lås opp"
 
 msgid "Unpublish"
 msgstr "Avpublisér"
+
+msgid "Hide translated"
+msgstr "Skjul oversatte"
+
+msgid "All segments are translated."
+msgstr "Alle segmenter er oversatt."

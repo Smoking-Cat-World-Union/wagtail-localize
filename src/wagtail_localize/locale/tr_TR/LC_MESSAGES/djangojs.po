@@ -63,3 +63,9 @@ msgstr "Kilidi kaldır"
 
 msgid "Unpublish"
 msgstr "Yayından Kaldır"
+
+msgid "Hide translated"
+msgstr "Çevrilenleri gizle"
+
+msgid "All segments are translated."
+msgstr "Tüm bölümler çevrildi."

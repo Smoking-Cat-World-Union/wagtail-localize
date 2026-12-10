@@ -15,3 +15,9 @@ msgstr "Modifye"
 
 msgid "Save"
 msgstr "Anrejistre"
+
+msgid "Hide translated"
+msgstr "Kache sa ki tradui yo"
+
+msgid "All segments are translated."
+msgstr "Tout segman yo tradui."

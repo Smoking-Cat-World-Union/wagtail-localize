@@ -66,3 +66,9 @@ msgstr "Ξεκλείδωμα"
 
 msgid "Unpublish"
 msgstr "Κατάργηση δημοσίευσης"
+
+msgid "Hide translated"
+msgstr "Απόκρυψη μεταφρασμένων"
+
+msgid "All segments are translated."
+msgstr "Όλα τα τμήματα έχουν μεταφραστεί."

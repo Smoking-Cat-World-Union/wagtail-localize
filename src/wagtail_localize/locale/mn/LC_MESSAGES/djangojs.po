@@ -56,3 +56,9 @@ msgstr "Түгжээг тайлах"
 
 msgid "Unpublish"
 msgstr "Нийтлэхгүй байх"
+
+msgid "Hide translated"
+msgstr "Орчуулсныг нуух"
+
+msgid "All segments are translated."
+msgstr "Бүх сегмент орчуулагдсан."

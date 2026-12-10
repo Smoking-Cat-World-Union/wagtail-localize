@@ -12,3 +12,9 @@ msgstr ""
 
 msgid "Save"
 msgstr "Stoor"
+
+msgid "Hide translated"
+msgstr "Versteek vertaaldes"
+
+msgid "All segments are translated."
+msgstr "Alle segmente is vertaal."

@@ -61,3 +61,9 @@ msgstr "Atslēgt"
 
 msgid "Unpublish"
 msgstr "Atsaukt publicēšanu"
+
+msgid "Hide translated"
+msgstr "Slēpt tulkotos"
+
+msgid "All segments are translated."
+msgstr "Visi segmenti ir iztulkoti."

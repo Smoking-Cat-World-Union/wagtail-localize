@@ -147,3 +147,9 @@ msgstr "Ladda upp översatt PO-fil för att spara översättningar"
 
 msgid "Uses %s version"
 msgstr "Använder version %s "
+
+msgid "Hide translated"
+msgstr "Dölj översatta"
+
+msgid "All segments are translated."
+msgstr "Alla segment är översatta."

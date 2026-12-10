@@ -126,3 +126,9 @@ msgstr "Įkelkite išverstą PO failą, jei norite pateikti vertimus"
 
 msgid "Uses %s version"
 msgstr "Naudoja %s versiją"
+
+msgid "Hide translated"
+msgstr "Slėpti išverstus"
+
+msgid "All segments are translated."
+msgstr "Visi segmentai išversti."

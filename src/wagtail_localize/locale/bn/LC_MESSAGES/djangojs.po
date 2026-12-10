@@ -27,3 +27,9 @@ msgstr "আনলক"
 
 msgid "Unpublish"
 msgstr "অপ্রকাশিত করুন "
+
+msgid "Hide translated"
+msgstr "অনূদিত অংশ লুকান"
+
+msgid "All segments are translated."
+msgstr "সকল অংশ অনূদিত হয়েছে।"

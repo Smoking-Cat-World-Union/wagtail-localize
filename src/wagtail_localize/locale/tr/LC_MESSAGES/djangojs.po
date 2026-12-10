@@ -70,3 +70,9 @@ msgstr "Kilidini aç"
 
 msgid "Unpublish"
 msgstr "Yayından kaldır"
+
+msgid "Hide translated"
+msgstr "Çevrilenleri gizle"
+
+msgid "All segments are translated."
+msgstr "Tüm bölümler çevrildi."

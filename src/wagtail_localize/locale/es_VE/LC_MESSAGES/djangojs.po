@@ -16,3 +16,9 @@ msgstr "Guardar"
 
 msgid "Unpublish"
 msgstr "Despublicar"
+
+msgid "Hide translated"
+msgstr "Ocultar traducidos"
+
+msgid "All segments are translated."
+msgstr "Todos los segmentos están traducidos."
