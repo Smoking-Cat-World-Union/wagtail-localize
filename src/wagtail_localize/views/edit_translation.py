@@ -379,7 +379,7 @@ def get_segment_location_info(
 
         return {"type": "unknown"}
 
-    def widget_from_block(block, content_components=None):
+    def widget_from_block(block, content_components):
         if isinstance(block, blocks.PageChooserBlock):
             return {
                 "type": "page_chooser",
@@ -425,29 +425,20 @@ def get_segment_location_info(
         elif (
             isinstance(block, blocks.StructBlock | blocks.StreamBlock)
             and content_components
-            and isinstance(content_components, list)
         ):
             block_field_name = content_components.pop(0)
             return widget_from_block(
                 block.child_blocks.get(block_field_name), content_components
             )
         elif isinstance(block, blocks.ListBlock):
-            if content_components is not None:
-                return widget_from_block(block.child_block, content_components[1:])
-            return widget_from_block(block.child_block)
+            # every ListBlock level adds one "item" component to the field path
+            return widget_from_block(block.child_block, content_components[1:])
 
         return {"type": "unknown"}
 
     if isinstance(field, StreamField):
         block_type_name = field_path_components[1]
         block_type = field.stream_block.child_blocks[block_type_name]
-
-        container_types = blocks.StructBlock | blocks.StreamBlock
-        has_nested_blocks = isinstance(block_type, container_types) or (
-            isinstance(block_type, blocks.ListBlock)
-            and isinstance(block_type.child_block, container_types)
-        )
-        content_components = field_path_components[2:] if has_nested_blocks else None
 
         return {
             "tab": tab,
@@ -456,7 +447,7 @@ def get_segment_location_info(
             "blockId": content_path_components[1],
             "fieldHelpText": "",
             "subFieldPath": block_label_path(block_type, field_path_components[2:]),
-            "widget": widget_from_block(block_type, content_components)
+            "widget": widget_from_block(block_type, field_path_components[2:])
             if widget
             else None,
         }

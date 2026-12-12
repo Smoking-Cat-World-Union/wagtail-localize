@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The translation editor's page, image and document choosers no longer hang on "Fetching ... information" under Wagtail 8.1, which removed the internal admin API they queried. wagtail-localize now serves these lookups itself.
+- Fix missing chooser widgets in the translation editor for page, image, document and snippet choosers (and URL or email fields) inside a StructBlock, StreamBlock or ImageBlock nested in a ListBlock that is itself inside another ListBlock.
 
 ## [1.15] - 2026-11-23
 
