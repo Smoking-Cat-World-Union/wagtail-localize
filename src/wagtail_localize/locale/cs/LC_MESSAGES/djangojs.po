@@ -130,3 +130,6 @@ msgstr "Skrýt přeložené"
 
 msgid "All segments are translated."
 msgstr "Všechny úseky jsou přeložené."
+
+msgid "Accept without edits"
+msgstr "Přijmout bez úprav"
