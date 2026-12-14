@@ -256,3 +256,92 @@ class TestTranslationReport(TestCase, WagtailTestUtils):
         self.assertIn(self.blog_index_translation, response.context["object_list"])
         # Translation is complete for this page, so should be included
         self.assertIn(self.blog_post_translation, response.context["object_list"])
+
+    def test_filter_by_outdated_sentences_any_matches_text_row(self):
+        StringTranslation.objects.create(
+            translation_of=self.test_content_string,
+            context=self.test_charfield_context,
+            locale=self.fr_locale,
+            data="Contenu de test",
+            outdated_kind=StringTranslation.OUTDATED_TEXT,
+        )
+        response = self.client.get(
+            reverse("wagtail_localize:translations_report") + "?outdated_sentences=any"
+        )
+
+        self.assertIn(self.blog_post_translation, response.context["object_list"])
+        self.assertNotIn(self.homepage_translation, response.context["object_list"])
+        self.assertNotIn(self.snippet_translation, response.context["object_list"])
+
+    def test_filter_by_outdated_sentences_text_matches_text_row(self):
+        StringTranslation.objects.create(
+            translation_of=self.test_content_string,
+            context=self.test_charfield_context,
+            locale=self.fr_locale,
+            data="Contenu de test",
+            outdated_kind=StringTranslation.OUTDATED_TEXT,
+        )
+        response = self.client.get(
+            reverse("wagtail_localize:translations_report") + "?outdated_sentences=text"
+        )
+
+        self.assertIn(self.blog_post_translation, response.context["object_list"])
+        self.assertNotIn(self.homepage_translation, response.context["object_list"])
+        self.assertNotIn(self.snippet_translation, response.context["object_list"])
+
+    def test_filter_by_outdated_sentences_text_excludes_formatting_row(self):
+        StringTranslation.objects.create(
+            translation_of=self.test_content_string,
+            context=self.test_charfield_context,
+            locale=self.fr_locale,
+            data="Contenu de test",
+            outdated_kind=StringTranslation.OUTDATED_FORMATTING,
+        )
+        any_response = self.client.get(
+            reverse("wagtail_localize:translations_report") + "?outdated_sentences=any"
+        )
+        text_response = self.client.get(
+            reverse("wagtail_localize:translations_report") + "?outdated_sentences=text"
+        )
+
+        self.assertIn(self.blog_post_translation, any_response.context["object_list"])
+        self.assertNotIn(
+            self.blog_post_translation, text_response.context["object_list"]
+        )
+
+    def test_filter_by_outdated_sentences_ignores_orphan_row(self):
+        # The string is no longer a segment of the blog post's source, so the
+        # outdated row must not make the translation match.
+        orphan = String.objects.create(
+            locale=self.en_locale,
+            data="Removed sentence",
+            data_hash=String._get_data_hash("Removed sentence"),
+        )
+        StringTranslation.objects.create(
+            translation_of=orphan,
+            context=self.test_charfield_context,
+            locale=self.fr_locale,
+            data="Věta odstraněna",
+            outdated_kind=StringTranslation.OUTDATED_TEXT,
+        )
+        response = self.client.get(
+            reverse("wagtail_localize:translations_report") + "?outdated_sentences=any"
+        )
+
+        self.assertNotIn(self.blog_post_translation, response.context["object_list"])
+
+    def test_filter_by_outdated_sentences_empty_does_not_filter(self):
+        StringTranslation.objects.create(
+            translation_of=self.test_content_string,
+            context=self.test_charfield_context,
+            locale=self.fr_locale,
+            data="Contenu de test",
+            outdated_kind=StringTranslation.OUTDATED_TEXT,
+        )
+        response = self.client.get(
+            reverse("wagtail_localize:translations_report") + "?outdated_sentences="
+        )
+
+        self.assertIn(self.snippet_translation, response.context["object_list"])
+        self.assertIn(self.homepage_translation, response.context["object_list"])
+        self.assertIn(self.blog_post_translation, response.context["object_list"])

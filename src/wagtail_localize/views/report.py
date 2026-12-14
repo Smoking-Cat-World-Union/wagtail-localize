@@ -1,7 +1,7 @@
 import django_filters
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef
 from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy
 from django_filters.constants import EMPTY_VALUES
@@ -100,6 +100,35 @@ class ContentTypeModelChoiceFilter(django_filters.ModelChoiceFilter):
         )
 
 
+class OutdatedSentencesFilter(django_filters.ChoiceFilter):
+    """
+    Keeps translations that have at least one outdated sentence of the chosen kinds.
+
+    A row only counts while its string is still a segment of the translation's source, so
+    an outdated row left behind by a removed sentence does not match.
+    """
+
+    kinds_by_choice = {
+        "any": [StringTranslation.OUTDATED_FORMATTING, StringTranslation.OUTDATED_TEXT],
+        "text": [StringTranslation.OUTDATED_TEXT],
+    }
+
+    def filter(self, qs, value):
+        if value in EMPTY_VALUES:
+            return qs
+
+        return qs.filter(
+            Exists(
+                StringTranslation.objects.filter(
+                    translation_of__segments__source_id=OuterRef("source_id"),
+                    translation_of__segments__context_id=F("context_id"),
+                    locale_id=OuterRef("target_locale_id"),
+                    outdated_kind__in=self.kinds_by_choice[value],
+                )
+            )
+        )
+
+
 def _get_locale_choices():
     return list(get_content_languages().items())
 
@@ -133,6 +162,14 @@ class TranslationsReportFilterSet(WagtailFilterSet):
     waiting_for_translation = django_filters.BooleanFilter(
         label=gettext_lazy("Waiting for translations"),
     )
+    outdated_sentences = OutdatedSentencesFilter(
+        label=gettext_lazy("Outdated translation"),
+        choices=[
+            ("any", gettext_lazy("Any change")),
+            ("text", gettext_lazy("Text change only")),
+        ],
+        empty_label=gettext_lazy("All"),
+    )
 
     class Meta:
         model = Translation
@@ -142,6 +179,7 @@ class TranslationsReportFilterSet(WagtailFilterSet):
             "source_locale",
             "target_locale",
             "waiting_for_translation",
+            "outdated_sentences",
         ]
 
 

@@ -108,12 +108,17 @@ export function reducer(state: EditorState, action: EditorAction) {
 
         // Translation actions
         case EDIT_STRING_TRANSLATION: {
+            // Keep the outdated mark while saving, so a failed save restores the row
+            const previous = stringTranslations.get(action.segmentId);
             stringTranslations.set(action.segmentId, {
                 value: action.value,
                 isSaving: true,
                 isErrored: false,
                 comment: gettext('Saving...'),
                 translatedBy: null,
+                outdatedKind: previous ? previous.outdatedKind : '',
+                outdatedNote: previous ? previous.outdatedNote : '',
+                sourceDiff: previous ? previous.sourceDiff : [],
             });
             break;
         }
@@ -126,6 +131,9 @@ export function reducer(state: EditorState, action: EditorAction) {
                     ? action.translation.error
                     : action.translation.comment,
                 translatedBy: action.translation.last_translated_by,
+                outdatedKind: action.translation.outdated_kind,
+                outdatedNote: action.translation.outdated_note,
+                sourceDiff: action.translation.source_diff,
             });
             break;
         }

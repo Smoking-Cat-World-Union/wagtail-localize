@@ -408,6 +408,62 @@ class TestImportPO(TestCase):
             "C'est encore une chaîne obsolète",
         )
 
+    def _po_for(self, msgstr):
+        po = polib.POFile(wrapwidth=200)
+        po.metadata = {
+            "POT-Creation-Date": str(timezone.now()),
+            "MIME-Version": "1.0",
+            "Content-Type": "text/plain; charset=utf-8",
+            "X-WagtailLocalize-TranslationID": str(self.translation.uuid),
+        }
+        po.append(
+            polib.POEntry(
+                msgid="This is some test content",
+                msgctxt="test_charfield",
+                msgstr=msgstr,
+            )
+        )
+        return po
+
+    def test_import_po_clears_outdated_mark_when_overwriting(self):
+        old_source = String.from_value(self.en_locale, StringValue("Old sentence"))
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="This is some test content"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="Contenu conserve",
+            outdated_kind="text",
+            outdated_from=old_source,
+        )
+
+        self.translation.import_po(self._po_for("Contenu de test"))
+
+        translation = StringTranslation.objects.get(
+            translation_of__data="This is some test content"
+        )
+        self.assertEqual(translation.data, "Contenu de test")
+        self.assertEqual(translation.outdated_kind, "")
+        self.assertIsNone(translation.outdated_from)
+
+    def test_import_po_keeps_outdated_mark_when_translation_is_unchanged(self):
+        old_source = String.from_value(self.en_locale, StringValue("Old sentence"))
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="This is some test content"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="Contenu conserve",
+            outdated_kind="text",
+            outdated_from=old_source,
+        )
+
+        self.translation.import_po(self._po_for("Contenu conserve"))
+
+        translation = StringTranslation.objects.get(
+            translation_of__data="This is some test content"
+        )
+        self.assertEqual(translation.outdated_kind, "text")
+        self.assertEqual(translation.outdated_from, old_source)
+
     def test_import_po_deletes_translations(self):
         StringTranslation.objects.create(
             translation_of=String.objects.get(data="This is some test content"),
@@ -1266,6 +1322,44 @@ class TestTranslationSourceViewRestrictions(TestCase):
 
         with self.assertRaises(NoViewRestrictionsError):
             source.sync_view_restrictions(snippet, snippet)
+
+
+class TestStringTranslationComment(TestCase):
+    def setUp(self):
+        # get_comment only reads the row's own fields, so it is never saved
+        self.string_translation = StringTranslation(
+            data="Bonjour",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+            updated_at=timezone.now(),
+        )
+
+    def test_current_translation_has_only_the_translated_info(self):
+        self.assertTrue(
+            self.string_translation.get_comment().startswith("Translated manually on")
+        )
+
+    def test_comment_is_unchanged_by_the_outdated_mark(self):
+        self.string_translation.outdated_kind = StringTranslation.OUTDATED_TEXT
+        self.assertTrue(
+            self.string_translation.get_comment().startswith("Translated manually on")
+        )
+
+    def test_no_note_when_current(self):
+        self.assertEqual(self.string_translation.get_outdated_note(), "")
+
+    def test_formatting_note(self):
+        self.string_translation.outdated_kind = StringTranslation.OUTDATED_FORMATTING
+        self.assertEqual(
+            self.string_translation.get_outdated_note(),
+            "Source formatting changed since this translation",
+        )
+
+    def test_text_note(self):
+        self.string_translation.outdated_kind = StringTranslation.OUTDATED_TEXT
+        self.assertEqual(
+            self.string_translation.get_outdated_note(),
+            "Source text changed since this translation",
+        )
 
 
 class TestHelpers(TestCase):

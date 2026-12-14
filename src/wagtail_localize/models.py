@@ -1,6 +1,8 @@
 import json
 import uuid
 
+from collections import defaultdict
+
 import polib
 
 from django.apps import apps
@@ -57,6 +59,14 @@ from wagtail.snippets.models import get_snippet_models
 from .compat import DATE_FORMAT
 from .fields import copy_synchronised_fields
 from .locales.components import LocaleComponentModelForm, register_locale_component
+from .outdated import (
+    DEFAULT_OUTDATED_SIMILARITY_THRESHOLD,
+    OUTDATED_KIND_FORMATTING,
+    OUTDATED_KIND_TEXT,
+    SPACING,
+    pair_changes,
+    remap_links,
+)
 from .segments import (
     OverridableSegmentValue,
     RelatedObjectSegmentValue,
@@ -588,7 +598,15 @@ class TranslationSource(models.Model):
             segment_obj.context.get_field_path(instance)
 
         # Delete any segments that weren't mentioned
-        self.stringsegment_set.exclude(id__in=seen_string_segment_ids).delete()
+        stale_segments = self.stringsegment_set.exclude(id__in=seen_string_segment_ids)
+        # Their link attributes are the only record of what each old <a id> pointed at
+        stale_attrs = {
+            (segment.context_id, segment.string_id): (
+                json.loads(segment.attrs or "null") or {}
+            )
+            for segment in stale_segments
+        }
+        stale_segments.delete()
         self.templatesegment_set.exclude(id__in=seen_template_segment_ids).delete()
         self.relatedobjectsegment_set.exclude(
             id__in=seen_related_object_segment_ids
@@ -596,6 +614,128 @@ class TranslationSource(models.Model):
         self.overridablesegment_set.exclude(
             id__in=seen_overridable_segment_ids
         ).delete()
+
+        self.carry_over_translations(stale_attrs)
+
+    def carry_over_translations(self, stale_attrs):
+        """
+        Reuses the translation of an edited sentence for its new version.
+
+        A `StringTranslation` belongs to one exact `String`, so any edit to a source
+        sentence leaves the new `String` untranslated and its old translation orphaned.
+        For every target locale that has a `Translation` of this source, each new
+        string is matched with the orphaned translation it was edited from (see
+        `outdated.pair_changes`) and gets a copy of it, flagged as outdated unless the
+        edit was whitespace only. The orphan is left alone so that reverting the source
+        finds it again.
+
+        `stale_attrs` maps (context id, string id) to the link attributes of the segments
+        that were just deleted; see `outdated.remap_links`.
+        """
+        threshold = getattr(
+            settings,
+            "WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD",
+            DEFAULT_OUTDATED_SIMILARITY_THRESHOLD,
+        )
+
+        current_strings = {}  # context id -> {string id: String}
+        current_attrs = {}  # (context id, string id) -> link attributes
+        for segment in self.stringsegment_set.select_related("string"):
+            strings = current_strings.setdefault(segment.context_id, {})
+            strings[segment.string_id] = segment.string
+            current_attrs[(segment.context_id, segment.string_id)] = (
+                json.loads(segment.attrs or "null") or {}
+            )
+
+        if not current_strings:
+            return
+
+        for locale_id in self.translations.values_list("target_locale_id", flat=True):
+            existing = defaultdict(list)  # context id -> [StringTranslation]
+            for string_translation in StringTranslation.objects.filter(
+                locale_id=locale_id, context_id__in=current_strings
+            ).select_related("translation_of", "outdated_from"):
+                existing[string_translation.context_id].append(string_translation)
+
+            for context_id, strings in current_strings.items():
+                self._carry_over_context(
+                    locale_id=locale_id,
+                    context_id=context_id,
+                    strings=strings,
+                    existing=existing[context_id],
+                    threshold=threshold,
+                    old_attrs=stale_attrs,
+                    new_attrs=current_attrs,
+                )
+
+    def _carry_over_context(
+        self,
+        locale_id,
+        context_id,
+        strings,
+        existing,
+        threshold,
+        old_attrs,
+        new_attrs,
+    ):
+        translated_ids = {t.translation_of_id for t in existing}
+        new_strings = [
+            (string, string.data)
+            for string_id, string in strings.items()
+            if string_id not in translated_ids
+        ]
+        orphans = sorted(
+            (t for t in existing if t.translation_of_id not in strings),
+            key=lambda t: t.updated_at,
+            reverse=True,
+        )
+        if not new_strings or not orphans:
+            return
+
+        orphans_by_id = {t.id: t for t in orphans}
+        pairs = pair_changes(
+            new_strings=new_strings,
+            orphans=[(t.id, t.translation_of.data) for t in orphans],
+            threshold=threshold,
+        )
+        for new_string, orphan_id, kind in pairs:
+            orphan = orphans_by_id[orphan_id]
+            outdated_kind, outdated_from = self._outdated_mark(orphan, kind)
+            StringTranslation.objects.create(
+                translation_of=new_string,
+                locale_id=locale_id,
+                context_id=context_id,
+                data=remap_links(
+                    translation=orphan.data,
+                    old_source=orphan.translation_of.data,
+                    new_source=new_string.data,
+                    old_attrs=old_attrs.get((context_id, orphan.translation_of_id)),
+                    new_attrs=new_attrs[(context_id, new_string.id)],
+                ),
+                translation_type=orphan.translation_type,
+                tool_name=orphan.tool_name,
+                last_translated_by=orphan.last_translated_by,
+                outdated_kind=outdated_kind,
+                outdated_from=outdated_from,
+            )
+
+    @staticmethod
+    def _outdated_mark(orphan, kind):
+        """
+        The (outdated_kind, outdated_from) a copy of `orphan` gets for a change of `kind`.
+
+        An orphan that is itself outdated was written for an even older sentence:
+        the copy keeps pointing at that sentence, and a text change stays a text change
+        even when the latest edit only touched formatting or spacing.
+        """
+        if orphan.outdated_kind:
+            written_for = orphan.outdated_from or orphan.translation_of
+            if kind == OUTDATED_KIND_TEXT:
+                return OUTDATED_KIND_TEXT, written_for
+            return orphan.outdated_kind, written_for
+        if kind == SPACING:
+            return StringTranslation.OUTDATED_NONE, None
+        return kind, orphan.translation_of
 
     def export_po(self):
         """
@@ -1331,6 +1471,8 @@ class Translation(models.Model):
                     string_translation.last_translated_by = user
                     string_translation.updated_at = timezone.now()
                     string_translation.has_error = False  # reset the error flag.
+                    string_translation.outdated_kind = StringTranslation.OUTDATED_NONE
+                    string_translation.outdated_from = None
                     string_translation.save()
 
             except TranslationContext.DoesNotExist:
@@ -1646,13 +1788,27 @@ class StringTranslation(models.Model):
             errors in case they were edited from an external system. This allows us to display the error in Wagtail.
         field_error (TextField): If there was a database-level validation error while saving the translated object, that
             error is tored here. Note that this only makes sense if the context is not null.
+        outdated_kind (CharField): Blank when the translation matches its source string. 'formatting' or 'text' when the
+            translation was carried over from an earlier version of the source string (see `outdated.py`).
+        outdated_from (ForeignKey to String): The earlier source string that this translation was written for.
+            Only set together with `outdated_kind`.
     """
+
+    OUTDATED_NONE = ""
+    OUTDATED_FORMATTING = OUTDATED_KIND_FORMATTING
+    OUTDATED_TEXT = OUTDATED_KIND_TEXT
 
     TRANSLATION_TYPE_MANUAL = "manual"
     TRANSLATION_TYPE_MACHINE = "machine"
     TRANSLATION_TYPE_CHOICES = [
         (TRANSLATION_TYPE_MANUAL, gettext_lazy("Manual")),
         (TRANSLATION_TYPE_MACHINE, gettext_lazy("Machine")),
+    ]
+
+    OUTDATED_KIND_CHOICES = [
+        (OUTDATED_NONE, gettext_lazy("Current")),
+        (OUTDATED_FORMATTING, gettext_lazy("Source formatting changed")),
+        (OUTDATED_TEXT, gettext_lazy("Source text changed")),
     ]
 
     translation_of = models.ForeignKey(
@@ -1685,6 +1841,17 @@ class StringTranslation(models.Model):
 
     has_error = models.BooleanField(default=False)
     field_error = models.TextField(blank=True)
+
+    outdated_kind = models.CharField(
+        max_length=20, choices=OUTDATED_KIND_CHOICES, blank=True, default=""
+    )
+    outdated_from = models.ForeignKey(
+        String,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         unique_together = [("locale", "translation_of", "context")]
@@ -1792,6 +1959,17 @@ class StringTranslation(models.Model):
             return _("Machine translated on {date}").format(
                 date=self.updated_at.strftime(DATE_FORMAT)
             )
+
+    def get_outdated_note(self):
+        """
+        Returns a note saying the source string changed since this translation was
+        written, or an empty string when the translation is current.
+        """
+        if self.outdated_kind == self.OUTDATED_FORMATTING:
+            return _("Source formatting changed since this translation")
+        if self.outdated_kind == self.OUTDATED_TEXT:
+            return _("Source text changed since this translation")
+        return ""
 
 
 @receiver(post_save, sender=StringTranslation)

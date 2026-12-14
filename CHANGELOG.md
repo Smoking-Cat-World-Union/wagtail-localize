@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A "Hide translated" switch in the translation editor header. It hides everything with nothing left to do: translated strings, synchronised values without a failed override, and related objects with a complete translation. Untranslated, errored and still saving segments stay in view, and so does any segment being edited. The list is filtered when the switch is flipped, so a segment translated meanwhile stays visible. The browser remembers the switch in localStorage.
+- Translations survive edits to their source string. When a source sentence changes, the existing translation is carried over to the new version instead of the page falling back to the untranslated source text. A whitespace-only change (a no-break space, say) keeps the translation as it was. A formatting change (inline tags or links added or removed, same text) or a reworded sentence keeps it marked outdated; links in the carried translation are matched to the new source by their attributes, and a link the source lost is unwrapped. A sentence with no similar predecessor stays untranslated. `WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD` (default 0.5) sets how much of the text must stay for a change to count as a rewording.
+- The translation editor shows an outdated translation's source with what changed since it was translated (added text highlighted, removed text struck through and left out of a copy), a note saying whether the formatting or the text changed, and an "Accept without edits" button that clears the mark. Saving the translation clears it too.
+- Machine translation retranslates strings whose source text changed and leaves formatting-only changes to a translator.
+- The translations report can filter translations holding outdated strings: any change, or text changes only.
 
 ### Changed
 

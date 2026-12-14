@@ -22,6 +22,7 @@ from wagtail_localize.models import (
     SourceDeletedError,
     String,
     StringTranslation,
+    Translation,
     TranslationContext,
     TranslationSource,
 )
@@ -1010,3 +1011,226 @@ class TestSchemaOutOfDate(TestCase):
         self.source.schema_version = "0001_initial_stub"
         self.source.save()
         self.assertTrue(self.source.schema_out_of_date())
+
+
+class TestCarryOverTranslationsOnRefresh(TestCase):
+    """
+    Editing a source sentence makes a new String that has no translation. The
+    refresh carries the translation of the sentence it was edited from over.
+    """
+
+    def setUp(self):
+        self.fr_locale = Locale.objects.create(language_code="fr")
+        self.page = create_test_page(
+            title="Test page",
+            slug="test-page",
+            test_richtextfield="<p>Jede v Praze na vylet</p>",
+        )
+        self.source, created = TranslationSource.get_or_create_from_instance(self.page)
+        self.translation = Translation.objects.create(
+            source=self.source, target_locale=self.fr_locale
+        )
+        self.translate("Jede v Praze na vylet", "Goes to Prague on a trip")
+
+    def translate(self, source_data, data, **kwargs):
+        return StringTranslation.objects.create(
+            translation_of=String.objects.get(data=source_data),
+            context=TranslationContext.objects.get(
+                object_id=self.page.translation_key, path="test_richtextfield"
+            ),
+            locale=self.fr_locale,
+            data=data,
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+            **kwargs,
+        )
+
+    def edit_source(self, richtext):
+        self.page.test_richtextfield = richtext
+        self.page.save_revision().publish()
+        self.source.update_from_db()
+
+    def carried_over(self, source_data):
+        return StringTranslation.objects.get(
+            translation_of__data=source_data, locale=self.fr_locale
+        )
+
+    def test_spacing_change_keeps_translation_without_mark(self):
+        self.edit_source("<p>Jede v Praze na vylet</p>")
+
+        carried = self.carried_over("Jede v Praze na vylet")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertEqual(carried.outdated_kind, "")
+        self.assertIsNone(carried.outdated_from)
+        self.assertEqual(
+            carried.translation_type, StringTranslation.TRANSLATION_TYPE_MANUAL
+        )
+
+    def test_added_inline_tag_is_marked_formatting(self):
+        self.edit_source("<p>Jede v Praze <b>na vylet</b></p>")
+
+        carried = self.carried_over("Jede v Praze <b>na vylet</b>")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertEqual(carried.outdated_kind, "formatting")
+        self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")
+
+    def test_reworded_sentence_is_marked_text(self):
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+
+        carried = self.carried_over("Jede v Praze na dlouhy vylet")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertEqual(carried.outdated_kind, "text")
+        self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")
+
+    def test_unrelated_new_sentence_gets_no_translation(self):
+        self.edit_source("<p>Hrajeme zitra v poledne fotbal</p>")
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                translation_of__data="Hrajeme zitra v poledne fotbal"
+            ).exists()
+        )
+
+    def test_old_translation_is_left_untouched(self):
+        original = StringTranslation.objects.get()
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+
+        original.refresh_from_db()
+        self.assertEqual(original.translation_of.data, "Jede v Praze na vylet")
+        self.assertEqual(original.outdated_kind, "")
+
+    def test_reverting_the_source_finds_the_old_translation_again(self):
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+        count = StringTranslation.objects.count()
+
+        self.edit_source("<p>Jede v Praze na vylet</p>")
+
+        self.assertEqual(StringTranslation.objects.count(), count)
+        original = self.carried_over("Jede v Praze na vylet")
+        self.assertEqual(original.outdated_kind, "")
+
+    def test_two_changed_paragraphs_each_get_their_own_translation(self):
+        self.edit_source(
+            "<p>Prvni odstavec popisuje dnesni vylet do hor kolem Prahy</p>"
+            "<p>Druhy odstavec vypraveni o stare hospode na navsi vesnice</p>"
+        )
+        self.translate(
+            "Prvni odstavec popisuje dnesni vylet do hor kolem Prahy",
+            "First paragraph",
+        )
+        self.translate(
+            "Druhy odstavec vypraveni o stare hospode na navsi vesnice",
+            "Second paragraph",
+        )
+
+        # Both reworded, and listed in the opposite order
+        self.edit_source(
+            "<p>Druhy odstavec vypraveni o nove hospode na navsi vesnice</p>"
+            "<p>Prvni odstavec popisuje zitrejsi vylet do hor kolem Prahy</p>"
+        )
+
+        first = self.carried_over(
+            "Prvni odstavec popisuje zitrejsi vylet do hor kolem Prahy"
+        )
+        second = self.carried_over(
+            "Druhy odstavec vypraveni o nove hospode na navsi vesnice"
+        )
+        self.assertEqual(first.data, "First paragraph")
+        self.assertEqual(second.data, "Second paragraph")
+        self.assertEqual(first.outdated_kind, "text")
+        self.assertEqual(second.outdated_kind, "text")
+
+    def test_removed_link_is_unwrapped_so_the_translation_has_no_error(self):
+        self.edit_source(
+            '<p>Jede <a href="https://example.com">do Prahy</a> na vylet</p>'
+        )
+        StringTranslation.objects.filter(
+            translation_of__data='Jede <a id="a1">do Prahy</a> na vylet'
+        ).update(data='Goes <a id="a1">to Prague</a> on a trip')
+
+        self.edit_source("<p>Jede do Prahy na vylet</p>")
+
+        carried = self.carried_over("Jede do Prahy na vylet")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertFalse(carried.has_error)
+
+    def test_no_carry_over_for_a_locale_without_a_translation(self):
+        de_locale = Locale.objects.create(language_code="de")
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="Jede v Praze na vylet"),
+            context=TranslationContext.objects.get(
+                object_id=self.page.translation_key, path="test_richtextfield"
+            ),
+            locale=de_locale,
+            data="Fahrt nach Prag",
+        )
+
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                translation_of__data="Jede v Praze na dlouhy vylet", locale=de_locale
+            ).exists()
+        )
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD=1.0)
+    def test_threshold_setting_decides_what_counts_as_an_edit(self):
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                translation_of__data="Jede v Praze na dlouhy vylet"
+            ).exists()
+        )
+
+    def test_a_second_edit_keeps_the_translation_marked(self):
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+
+        carried = self.carried_over("Jede v Praze na dlouhy vylet")
+        self.assertEqual(carried.outdated_kind, "text")
+        self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")
+
+    def test_target_page_shows_the_kept_translation_not_the_source_text(self):
+        self.translation.save_target(publish=True)
+        self.edit_source("<p>Jede v Praze na dlouhy vylet</p>")
+
+        self.translation.save_target(publish=True)
+
+        translated_page = self.page.get_translation(self.fr_locale)
+        self.assertIn("Goes to Prague on a trip", translated_page.test_richtextfield)
+        self.assertNotIn("dlouhy", translated_page.test_richtextfield)
+
+    def edit_source_with_translated_links(self, richtext):
+        """Sets a two-link sentence (a to the first link, b to the second) translated."""
+        self.edit_source(
+            '<p>Prvni <a href="https://example.com/a">odkaz</a> a '
+            '<a href="https://example.com/b">druhy</a> tady</p>'
+        )
+        self.translate(
+            'Prvni <a id="a1">odkaz</a> a <a id="a2">druhy</a> tady',
+            'First <a id="a1">link</a> and <a id="a2">second</a> here',
+        )
+        self.translation.save_target(publish=True)
+
+        self.edit_source(richtext)
+        self.translation.save_target(publish=True)
+
+        return self.page.get_translation(self.fr_locale).test_richtextfield
+
+    def test_target_page_link_survives_removal_of_an_earlier_link(self):
+        rendered = self.edit_source_with_translated_links(
+            '<p>Prvni odkaz a <a href="https://example.com/b">druhy</a> tady</p>'
+        )
+
+        self.assertIn('<a href="https://example.com/b">second</a>', rendered)
+        self.assertNotIn("example.com/a", rendered)
+
+    def test_target_page_link_survives_addition_of_an_earlier_link(self):
+        rendered = self.edit_source_with_translated_links(
+            '<p><a href="https://example.com/c">Nove</a> Prvni odkaz a '
+            '<a href="https://example.com/b">druhy</a> tady</p>'
+        )
+
+        self.assertIn('<a href="https://example.com/b">second</a>', rendered)
+        self.assertNotIn("example.com/a", rendered)
+        self.assertNotIn("example.com/c", rendered)

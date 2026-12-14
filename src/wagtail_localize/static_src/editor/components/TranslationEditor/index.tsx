@@ -126,7 +126,16 @@ export interface StringTranslationAPI {
     error: string;
     comment: string;
     last_translated_by: User | null;
+    outdated_kind: OutdatedKind;
+    outdated_note: string;
+    source_diff: SourceDiffPiece[];
 }
+
+export type OutdatedKind = '' | 'formatting' | 'text';
+
+// A piece of the current source sentence compared with the one the translation
+// was written for: [kind, raw text]
+export type SourceDiffPiece = ['same' | 'added' | 'removed', string];
 
 export interface StringTranslation {
     value: string;
@@ -134,6 +143,9 @@ export interface StringTranslation {
     isErrored: boolean;
     comment: string;
     translatedBy: User | null;
+    outdatedKind: OutdatedKind;
+    outdatedNote: string;
+    sourceDiff: SourceDiffPiece[];
 }
 
 export interface SegmentOverrideAPI {
@@ -206,6 +218,9 @@ const TranslationEditor: FunctionComponent<EditorProps> = (props) => {
                 ? translation.error
                 : translation.comment,
             translatedBy: translation.last_translated_by,
+            outdatedKind: translation.outdated_kind,
+            outdatedNote: translation.outdated_note,
+            sourceDiff: translation.source_diff,
         });
     });
 
