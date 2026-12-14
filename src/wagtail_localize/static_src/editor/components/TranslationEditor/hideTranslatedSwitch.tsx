@@ -8,7 +8,7 @@ import { Segment, SegmentOverride, StringTranslation } from '.';
 import { segmentKey } from './segments';
 
 // IDs of the segments the switch hides: everything with nothing left to do.
-// Kept in view: untranslated, errored or still saving strings, synchronised
+// Kept in view: untranslated, outdated, errored or still saving strings, synchronised
 // values whose override failed, related objects without a complete
 // translation, and any segment being edited (hiding it would drop the draft).
 export const getTranslatedSegmentIds = ({
@@ -32,6 +32,7 @@ export const getTranslatedSegmentIds = ({
                 const translation = stringTranslations.get(segment.id);
                 return (
                     !!translation &&
+                    !translation.outdatedKind &&
                     !translation.isSaving &&
                     !translation.isErrored
                 );
