@@ -124,3 +124,6 @@ msgstr "Nahrát přeložený PO soubor pro akceptování překladu"
 
 msgid "Uses %s version"
 msgstr "Používá %s verzi"
+
+msgid "Accept without edits"
+msgstr "Přijmout bez úprav"

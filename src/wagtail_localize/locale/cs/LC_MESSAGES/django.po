@@ -200,3 +200,27 @@ msgstr "Synchronizovat přeložené citace"
 #, python-format
 msgid "Sync translations of '%(title)s'"
 msgstr "Synchronizovat překlady '%(title)s'"
+
+msgid "Current"
+msgstr "Aktuální"
+
+msgid "Source formatting changed"
+msgstr "Formátování zdroje se změnilo"
+
+msgid "Source text changed"
+msgstr "Text zdroje se změnil"
+
+msgid "Source formatting changed since this translation"
+msgstr "Od překladu je text zformátovaný jinak"
+
+msgid "Source text changed since this translation"
+msgstr "Od překladu se změnil text, ze kterého se překládalo"
+
+msgid "Outdated translation"
+msgstr "Zastaralý překlad"
+
+msgid "Any change"
+msgstr "Libovolná změna"
+
+msgid "Text change only"
+msgstr "Jen změna textu"
