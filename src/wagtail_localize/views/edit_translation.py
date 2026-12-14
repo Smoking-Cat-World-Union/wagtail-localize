@@ -62,6 +62,7 @@ from wagtail_localize.models import (
     Translation,
     TranslationSource,
 )
+from wagtail_localize.outdated import source_diff
 from wagtail_localize.segments import StringSegmentValue
 
 
@@ -90,7 +91,18 @@ class StringTranslationSerializer(serializers.ModelSerializer):
     segment_id = serializers.SerializerMethodField("get_segment_id")
     error = serializers.ReadOnlyField(source="get_error")
     comment = serializers.ReadOnlyField(source="get_comment")
+    outdated_note = serializers.ReadOnlyField(source="get_outdated_note")
     last_translated_by = UserSerializer()
+    source_diff = serializers.SerializerMethodField("get_source_diff")
+
+    def get_source_diff(self, translation):
+        # [kind, text] pieces from the sentence this translation was written for
+        # to the current source; empty when the translation is current
+        if not translation.outdated_kind or translation.outdated_from is None:
+            return []
+        return source_diff(
+            translation.outdated_from.data, translation.translation_of.data
+        )
 
     def get_segment_id(self, translation):
         if "translation_source" in self.context:
@@ -113,6 +125,9 @@ class StringTranslationSerializer(serializers.ModelSerializer):
             "error",
             "comment",
             "last_translated_by",
+            "outdated_kind",
+            "outdated_note",
+            "source_diff",
         ]
 
 
@@ -1211,6 +1226,8 @@ def edit_string_translation(request, translation_id, string_segment_id):
                 "last_translated_by": request.user,
                 "has_error": False,
                 "field_error": "",
+                "outdated_kind": StringTranslation.OUTDATED_NONE,
+                "outdated_from": None,
             },
         )
 
@@ -1395,12 +1412,18 @@ def apply_machine_translation(translation_id, user, machine_translator):
         if string_segment.attrs:
             segment.attrs = json.loads(string_segment.attrs)
 
-        # Don't translate if there already is a translation
-        if StringTranslation.objects.filter(
-            translation_of_id=string_segment.string_id,
-            locale=translation.target_locale,
-            context_id=string_segment.context_id,
-        ).exists():
+        # Don't translate if there already is a translation. A translation carried
+        # over from reworded source text counts as missing: the machine translates
+        # the new wording. One carried over from a formatting-only change is kept.
+        if (
+            StringTranslation.objects.filter(
+                translation_of_id=string_segment.string_id,
+                locale=translation.target_locale,
+                context_id=string_segment.context_id,
+            )
+            .exclude(outdated_kind=StringTranslation.OUTDATED_TEXT)
+            .exists()
+        ):
             continue
 
         segments[segment.string].append(
@@ -1421,7 +1444,7 @@ def apply_machine_translation(translation_id, user, machine_translator):
                     # Don't create a translation if the machine can't provide
                     continue
                 for string_id, context_id in contexts:
-                    StringTranslation.objects.get_or_create(
+                    StringTranslation.objects.update_or_create(
                         translation_of_id=string_id,
                         locale=translation.target_locale,
                         context_id=context_id,
@@ -1432,6 +1455,8 @@ def apply_machine_translation(translation_id, user, machine_translator):
                             "last_translated_by": user,
                             "has_error": False,
                             "field_error": "",
+                            "outdated_kind": StringTranslation.OUTDATED_NONE,
+                            "outdated_from": None,
                         },
                     )
         return True

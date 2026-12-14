@@ -1841,6 +1841,69 @@ class TestGetEditTranslationView(EditTranslationTestData, TestCase):
 
 
 @freeze_time("2020-08-21")
+class TestEditTranslationOutdatedProps(EditTranslationTestData, TestCase):
+    def _initial_translation(self):
+        response = self.client.get(
+            reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])
+        )
+        props = json.loads(response.context["props"])
+        (translation,) = props["initialStringTranslations"]
+        return translation
+
+    def _create_translation(self, **kwargs):
+        return StringTranslation.objects.create(
+            translation_of=String.objects.get(data="A char field"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="Un champ",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+            **kwargs,
+        )
+
+    def test_current_translation_has_no_diff(self):
+        self._create_translation()
+
+        translation = self._initial_translation()
+
+        self.assertEqual(translation["outdated_kind"], "")
+        self.assertEqual(translation["outdated_note"], "")
+        self.assertEqual(translation["source_diff"], [])
+
+    def test_outdated_translation_carries_kind_and_diff(self):
+        old_source = String.objects.create(
+            locale=self.page.locale,
+            data="A chair field",
+            data_hash=String._get_data_hash("A chair field"),
+        )
+        self._create_translation(outdated_kind="text", outdated_from=old_source)
+
+        translation = self._initial_translation()
+
+        self.assertEqual(translation["outdated_kind"], "text")
+        self.assertEqual(
+            translation["source_diff"],
+            [
+                ["same", "A "],
+                ["removed", "chair"],
+                ["added", "char"],
+                ["same", " field"],
+            ],
+        )
+        self.assertEqual(
+            translation["outdated_note"],
+            "Source text changed since this translation",
+        )
+        self.assertTrue(translation["comment"].startswith("Translated manually on"))
+
+    def test_outdated_translation_without_old_source_has_no_diff(self):
+        self._create_translation(outdated_kind="formatting")
+
+        translation = self._initial_translation()
+
+        self.assertEqual(translation["outdated_kind"], "formatting")
+        self.assertEqual(translation["source_diff"], [])
+
+
 class TestPublishTranslation(EditTranslationTestData, APITestCase):
     def test_publish_page_translation(self):
         StringTranslation.objects.create(
@@ -2370,6 +2433,9 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                     "avatar_url": self.avatar_url,
                     "full_name": "",
                 },
+                "outdated_kind": "",
+                "outdated_note": "",
+                "source_diff": [],
             },
         )
 
@@ -2418,6 +2484,9 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                     "avatar_url": self.avatar_url,
                     "full_name": "",
                 },
+                "outdated_kind": "",
+                "outdated_note": "",
+                "source_diff": [],
             },
         )
 
@@ -2429,6 +2498,38 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
         )
         self.assertEqual(translation.tool_name, "")
         self.assertEqual(translation.last_translated_by, self.user)
+
+    def test_update_string_translation_clears_outdated_mark(self):
+        old_source = String.objects.create(
+            locale=self.page.locale,
+            data="The old Czech sentence",
+            data_hash=String._get_data_hash("The old Czech sentence"),
+        )
+        string = String.objects.get(data="A char field")
+        string_segment = string.segments.get()
+        StringTranslation.objects.create(
+            translation_of=string,
+            context=string_segment.context,
+            locale=self.fr_locale,
+            data="Kept translation",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MACHINE,
+            outdated_kind="text",
+            outdated_from=old_source,
+        )
+
+        response = self.client.put(
+            reverse(
+                "wagtail_localize:edit_string_translation",
+                args=[self.page_translation.id, string_segment.id],
+            ),
+            {"value": "Saved by a human"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        translation = StringTranslation.objects.get()
+        self.assertEqual(translation.data, "Saved by a human")
+        self.assertEqual(translation.outdated_kind, "")
+        self.assertIsNone(translation.outdated_from)
 
     def test_update_string_translation_with_bad_html(self):
         StringTranslation.objects.create(
@@ -2466,6 +2567,9 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                     "avatar_url": self.avatar_url,
                     "full_name": "",
                 },
+                "outdated_kind": "",
+                "outdated_note": "",
+                "source_diff": [],
             },
         )
 
@@ -2515,6 +2619,9 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                     "avatar_url": self.avatar_url,
                     "full_name": "",
                 },
+                "outdated_kind": "",
+                "outdated_note": "",
+                "source_diff": [],
             },
         )
 
@@ -2559,6 +2666,9 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                 "error": None,
                 "comment": "Machine translated on 21 August 2020",
                 "last_translated_by": None,
+                "outdated_kind": "",
+                "outdated_note": "",
+                "source_diff": [],
             },
         )
 
@@ -3690,6 +3800,56 @@ class TestMachineTranslateView(EditTranslationTestData, TestCase):
         )
         self.assertEqual(translation_3.tool_name, "Dummy translator")
         self.assertEqual(translation_3.last_translated_by, self.user)
+
+    def _machine_translate_with_outdated_row(self, outdated_kind):
+        old_source = String.objects.create(
+            locale=self.page.locale,
+            data="The old Czech sentence",
+            data_hash=String._get_data_hash("The old Czech sentence"),
+        )
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="A char field"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="Kept translation",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+            outdated_kind=outdated_kind,
+            outdated_from=old_source,
+        )
+
+        self.client.post(
+            reverse(
+                "wagtail_localize:machine_translate", args=[self.page_translation.id]
+            ),
+            {"next": reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])},
+        )
+
+        return StringTranslation.objects.get(
+            translation_of__data="A char field",
+            context__path="test_charfield",
+            locale=self.fr_locale,
+        )
+
+    def test_machine_translate_overwrites_text_outdated_translation(self):
+        translation = self._machine_translate_with_outdated_row("text")
+
+        self.assertEqual(translation.data, "field char A")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_MACHINE
+        )
+        self.assertEqual(translation.tool_name, "Dummy translator")
+        self.assertEqual(translation.outdated_kind, "")
+        self.assertIsNone(translation.outdated_from)
+
+    def test_machine_translate_leaves_formatting_outdated_translation(self):
+        translation = self._machine_translate_with_outdated_row("formatting")
+
+        self.assertEqual(translation.data, "Kept translation")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_MANUAL
+        )
+        self.assertEqual(translation.outdated_kind, "formatting")
+        self.assertIsNotNone(translation.outdated_from)
 
     def test_machine_translate_snippet_when_already_translated(self):
         StringTranslation.objects.create(

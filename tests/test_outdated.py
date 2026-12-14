@@ -1,0 +1,280 @@
+from django.test import SimpleTestCase
+
+from wagtail_localize.outdated import (
+    OUTDATED_KIND_FORMATTING,
+    OUTDATED_KIND_TEXT,
+    SPACING,
+    classify_change,
+    pair_changes,
+    remap_links,
+    source_diff,
+)
+
+
+THRESHOLD = 0.5
+
+
+class TestClassifyChange(SimpleTestCase):
+    def test_no_break_space_swap_is_spacing(self):
+        self.assertEqual(
+            classify_change("Jede v  Praze", "Jede v Praze", THRESHOLD), SPACING
+        )
+
+    def test_added_inline_tag_is_formatting(self):
+        self.assertEqual(
+            classify_change("Jede <b>do</b> Prahy", "Jede do Prahy", THRESHOLD),
+            OUTDATED_KIND_FORMATTING,
+        )
+
+    def test_line_break_separates_words(self):
+        self.assertEqual(
+            classify_change("Jede<br/>do Prahy", "Jede do Prahy", THRESHOLD),
+            OUTDATED_KIND_FORMATTING,
+        )
+
+    def test_added_link_is_formatting(self):
+        self.assertEqual(
+            classify_change('Jede do <a id="a1">Prahy</a>', "Jede do Prahy", THRESHOLD),
+            OUTDATED_KIND_FORMATTING,
+        )
+
+    def test_one_word_changed_in_a_long_sentence_is_text(self):
+        old = "Dnes jedeme spolu na dlouhy vylet do hor kolem Prahy"
+        new = "Dnes jedeme spolu na kratky vylet do hor kolem Prahy"
+        self.assertEqual(classify_change(new, old, THRESHOLD), OUTDATED_KIND_TEXT)
+
+    def test_unrelated_sentence_is_not_a_change(self):
+        self.assertIsNone(
+            classify_change(
+                "Hrajeme zitra v poledne na novem hristi",
+                "Dnes jedeme spolu na dlouhy vylet do hor kolem Prahy",
+                THRESHOLD,
+            )
+        )
+
+
+PARAGRAPH_A_OLD = "Prvni odstavec popisuje dnesni vylet do hor kolem Prahy"
+PARAGRAPH_A_NEW = "Prvni odstavec popisuje zitrejsi vylet do hor kolem Prahy"
+PARAGRAPH_B_OLD = "Druhy odstavec vypraveni o stare hospode na navsi vesnice"
+PARAGRAPH_B_NEW = "Druhy odstavec vypraveni o nove hospode na navsi vesnice"
+
+
+class TestPairChanges(SimpleTestCase):
+    def test_each_new_string_is_paired_with_its_own_orphan(self):
+        # Orphans listed in the opposite order of the new strings.
+        pairs = pair_changes(
+            new_strings=[("new-a", PARAGRAPH_A_NEW), ("new-b", PARAGRAPH_B_NEW)],
+            orphans=[("old-b", PARAGRAPH_B_OLD), ("old-a", PARAGRAPH_A_OLD)],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(
+            sorted(pairs),
+            [
+                ("new-a", "old-a", OUTDATED_KIND_TEXT),
+                ("new-b", "old-b", OUTDATED_KIND_TEXT),
+            ],
+        )
+
+    def test_an_orphan_is_used_once(self):
+        pairs = pair_changes(
+            new_strings=[("new-1", PARAGRAPH_A_NEW), ("new-2", PARAGRAPH_A_NEW + " ")],
+            orphans=[("old-a", PARAGRAPH_A_OLD)],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(len(pairs), 1)
+
+    def test_equally_similar_orphans_prefer_the_one_listed_first(self):
+        # Orphans are listed most recently updated first.
+        pairs = pair_changes(
+            new_strings=[("new-a", PARAGRAPH_A_NEW)],
+            orphans=[("recent", PARAGRAPH_A_OLD), ("stale", PARAGRAPH_A_OLD)],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new-a", "recent", OUTDATED_KIND_TEXT)])
+
+    def test_unrelated_new_string_stays_unpaired(self):
+        pairs = pair_changes(
+            new_strings=[("new-a", PARAGRAPH_A_NEW), ("fresh", "Uplne novy text")],
+            orphans=[("old-a", PARAGRAPH_A_OLD)],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new-a", "old-a", OUTDATED_KIND_TEXT)])
+
+    def test_closer_match_wins_over_a_looser_one(self):
+        pairs = pair_changes(
+            new_strings=[("new-a", PARAGRAPH_A_NEW)],
+            orphans=[
+                ("loose", "Prvni odstavec popisuje neco docela jineho u Prahy"),
+                ("close", PARAGRAPH_A_OLD),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new-a", "close", OUTDATED_KIND_TEXT)])
+
+    def test_spacing_pair_is_preferred_over_formatting_pair(self):
+        pairs = pair_changes(
+            new_strings=[("new", "Jede v\u00a0Praze")],
+            orphans=[("bold", "Jede <b>v</b> Praze"), ("plain", "Jede v Praze")],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "plain", SPACING)])
+
+
+HREF_A = {"href": "https://example.com/a"}
+HREF_B = {"href": "https://example.com/b"}
+
+
+class TestRemapLinks(SimpleTestCase):
+    def test_survivor_keeps_its_own_target_when_an_earlier_link_is_removed(self):
+        remapped = remap_links(
+            translation='<a id="a1">First</a> and <a id="a2">Second</a>',
+            old_source='<a id="a1">Prvni</a> a <a id="a2">Druhy</a>',
+            new_source='Prvni a <a id="a1">Druhy</a>',
+            old_attrs={"a1": HREF_A, "a2": HREF_B},
+            new_attrs={"a1": HREF_B},
+        )
+
+        self.assertEqual(remapped, 'First and <a id="a1">Second</a>')
+
+    def test_survivor_follows_its_target_when_an_earlier_link_is_added(self):
+        remapped = remap_links(
+            translation='Go to <a id="a1">Prague</a>',
+            old_source='Jede do <a id="a1">Prahy</a>',
+            new_source='<a id="a1">Dnes</a> jede do <a id="a2">Prahy</a>',
+            old_attrs={"a1": HREF_B},
+            new_attrs={"a1": HREF_A, "a2": HREF_B},
+        )
+
+        self.assertEqual(remapped, 'Go to <a id="a2">Prague</a>')
+
+    def test_links_sharing_a_target_are_matched_in_order_once_each(self):
+        remapped = remap_links(
+            translation='<a id="a1">One</a> <a id="a2">Two</a>',
+            old_source='<a id="a1">Jedna</a> <a id="a2">Dva</a>',
+            new_source='<a id="a1">Jedna</a> <a id="a2">Dva</a>',
+            old_attrs={"a1": HREF_A, "a2": HREF_A},
+            new_attrs={"a1": HREF_A, "a2": HREF_A},
+        )
+
+        self.assertEqual(remapped, '<a id="a1">One</a> <a id="a2">Two</a>')
+
+    def test_unchanged_links_leave_the_markup_verbatim(self):
+        data = 'Go<br/>to <a id="a1">Prague</a>'
+        self.assertEqual(
+            remap_links(
+                translation=data,
+                old_source='Jede do <a id="a1">Prahy</a>',
+                new_source='Jede do <a id="a1">Prahy</a> dnes',
+                old_attrs={"a1": HREF_A},
+                new_attrs={"a1": HREF_A},
+            ),
+            data,
+        )
+
+    def test_unknown_old_attrs_keep_links_when_ids_and_count_are_identical(self):
+        data = '<a id="a1">One</a> <a id="a2">Two</a>'
+        self.assertEqual(
+            remap_links(
+                translation=data,
+                old_source='<a id="a1">Jedna</a> <a id="a2">Dva</a>',
+                new_source='<a id="a1">Jedna</a> a <a id="a2">Dva</a>',
+                old_attrs=None,
+                new_attrs={"a1": HREF_A, "a2": HREF_B},
+            ),
+            data,
+        )
+
+    def test_unknown_old_attrs_unwrap_every_link_when_the_link_count_differs(self):
+        self.assertEqual(
+            remap_links(
+                translation='<a id="a1">One</a> <a id="a2">Two</a>',
+                old_source='<a id="a1">Jedna</a> <a id="a2">Dva</a>',
+                new_source='Jedna <a id="a1">Dva</a>',
+                old_attrs=None,
+                new_attrs={"a1": HREF_B},
+            ),
+            "One Two",
+        )
+
+    def test_unknown_old_attrs_unwrap_every_link_when_two_links_swap(self):
+        self.assertEqual(
+            remap_links(
+                translation='<a id="a1">One</a> or <a id="a2">Two</a>',
+                old_source='<a id="a1">Jedna</a> nebo <a id="a2">Dva</a>',
+                new_source='<a id="a1">Dva</a> nebo <a id="a2">Jedna</a>',
+                old_attrs=None,
+                new_attrs={"a1": HREF_B, "a2": HREF_A},
+            ),
+            "One or Two",
+        )
+
+    def test_a_link_whose_target_is_gone_is_unwrapped_keeping_its_text(self):
+        self.assertEqual(
+            remap_links(
+                translation='Go to <a id="a1">Prague</a> now',
+                old_source='Jede do <a id="a1">Prahy</a>',
+                new_source="Jede do Prahy",
+                old_attrs={"a1": HREF_A},
+                new_attrs={},
+            ),
+            "Go to Prague now",
+        )
+
+
+class TestSourceDiff(SimpleTestCase):
+    def test_identical_strings_are_one_same_piece(self):
+        self.assertEqual(
+            source_diff("Ahoj světe", "Ahoj světe"), [["same", "Ahoj světe"]]
+        )
+
+    def test_added_tag_is_one_added_piece(self):
+        self.assertEqual(
+            source_diff("Ahoj světe", "Ahoj <b>světe</b>"),
+            [["same", "Ahoj "], ["added", "<b>"], ["same", "světe"], ["added", "</b>"]],
+        )
+
+    def test_link_tag_with_attributes_is_one_token(self):
+        pieces = source_diff("Viz odkaz", 'Viz <a id="a1">odkaz</a>')
+        self.assertIn(["added", '<a id="a1">'], pieces)
+        self.assertIn(["added", "</a>"], pieces)
+
+    def test_removed_words_are_listed_before_added_ones(self):
+        self.assertEqual(
+            source_diff("Je to dobré", "Je to skvělé"),
+            [["same", "Je to "], ["removed", "dobré"], ["added", "skvělé"]],
+        )
+
+    def test_removed_only(self):
+        self.assertEqual(
+            source_diff("Ahoj světe dnes", "Ahoj světe"),
+            [["same", "Ahoj světe"], ["removed", " dnes"]],
+        )
+
+    def test_whitespace_change_is_a_replaced_token(self):
+        self.assertEqual(
+            source_diff("v Praze", "v\xa0Praze"),
+            [["same", "v"], ["removed", " "], ["added", "\xa0"], ["same", "Praze"]],
+        )
+
+    def test_same_and_added_pieces_rebuild_the_new_string(self):
+        old = "Jedna <b>dvě</b> tři čtyři"
+        new = "Jedna dvě <i>pět</i> čtyři"
+        pieces = source_diff(old, new)
+        self.assertEqual(
+            "".join(text for kind, text in pieces if kind != "removed"), new
+        )
+        self.assertEqual("".join(text for kind, text in pieces if kind != "added"), old)
+
+    def test_adjacent_pieces_of_one_kind_are_merged(self):
+        pieces = source_diff("A", "A b c d")
+        self.assertEqual(pieces, [["same", "A"], ["added", " b c d"]])
+
+    def test_empty_strings(self):
+        self.assertEqual(source_diff("", ""), [])
+        self.assertEqual(source_diff("", "Nové"), [["added", "Nové"]])

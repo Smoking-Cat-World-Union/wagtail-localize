@@ -17,6 +17,7 @@ import {
     Segment,
     StringTranslation,
     StringTranslationAPI,
+    SourceDiffPiece,
     SegmentOverride,
     SegmentOverrideAPI,
     Locale,
@@ -284,6 +285,15 @@ const BlockSegments = styled.ul`
             border-left: 5px solid var(--w-color-warning-100) !important;
         }
 
+        &.outdated {
+            // !important required to override the border-bottom rule just below
+            border-left: 5px solid var(--w-color-warning-100) !important;
+
+            svg.icon-warning {
+                color: var(--w-color-warning-100);
+            }
+        }
+
         &.complete {
             // !important required to override the border-bottom rule just below
             border-left: 5px solid var(--w-color-positive-100) !important;
@@ -323,7 +333,43 @@ const SegmentSource = styled.p`
         font-weight: 800;
         line-height: 1.3;
     }
+
+    // Fixed admin palette pairs, not theme tokens: dark text on a pale
+    // background keeps its contrast in both the light and the dark theme
+    ins {
+        color: var(--w-color-grey-600);
+        background-color: var(--w-color-positive-50);
+        text-decoration: none;
+    }
+
+    del {
+        color: var(--w-color-grey-600);
+        background-color: var(--w-color-critical-50);
+        text-decoration: line-through;
+        text-decoration-color: var(--w-color-critical-200);
+        text-decoration-thickness: 2px;
+        // Copying the source must skip the words that are no longer in it
+        user-select: none;
+    }
 `;
+
+// The current source sentence with what changed since the translation was
+// written. Pieces are raw text, inline tags included, never injected as HTML.
+const SourceDiff: FunctionComponent<{ pieces: SourceDiffPiece[] }> = ({
+    pieces,
+}) => (
+    <>
+        {pieces.map(([kind, text], index) => {
+            if (kind === 'added') {
+                return <ins key={index}>{text}</ins>;
+            }
+            if (kind === 'removed') {
+                return <del key={index}>{text}</del>;
+            }
+            return <React.Fragment key={index}>{text}</React.Fragment>;
+        })}
+    </>
+);
 
 const SegmentValue = styled.div`
     padding: 0.9em 1.2em;
@@ -356,6 +402,35 @@ const ActionButton = styled.button`
             --w-color-surface-button-hover,
             var(--w-color-secondary-75)
         );
+    }
+`;
+
+// Warning icon, note and button as one group, spaced by the gap alone
+// Two groups: the outdated note, then who translated it and when. The outer
+// flex wraps whole groups first; a group wraps inside only once it alone is
+// wider than the row
+const CommentGroups = styled.span`
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem 2rem;
+    max-width: 100%;
+`;
+
+const CommentGroup = styled.span`
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    max-width: 100%;
+
+    // The gap spaces the items: drop the icon margin and Wagtail's
+    // \`.avatar.small\` inline margin
+    && .icon,
+    && .avatar {
+        margin: 0;
     }
 `;
 
@@ -419,9 +494,13 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         (translation && translation.value) || ''
     );
 
+    // The toolbar holds two groups: the outdated note, then who translated
+    // it and when (`comment`) followed by the buttons
+    let note = <></>;
     let comment = <></>;
     let buttons: React.ReactElement[] = [];
     let value: React.ReactFragment = <></>;
+    const isOutdated = !!translation && !!translation.outdatedKind;
 
     if (isEditing && !isLocked) {
         const onClickSave = () => {
@@ -434,16 +513,12 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         };
 
         buttons = [
-            <li key="cancel">
-                <ActionButton onClick={onClickCancel}>
-                    {gettext('Cancel')}
-                </ActionButton>
-            </li>,
-            <li key="save">
-                <ActionButton onClick={onClickSave}>
-                    {gettext('Save')}
-                </ActionButton>
-            </li>,
+            <ActionButton key="cancel" onClick={onClickCancel}>
+                {gettext('Cancel')}
+            </ActionButton>,
+            <ActionButton key="save" onClick={onClickSave}>
+                {gettext('Save')}
+            </ActionButton>,
         ];
 
         value = (
@@ -462,46 +537,65 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         );
         value = <p>{translation && translation.value}</p>;
     } else {
+        // Saving the unchanged value is the confirmation: every save clears
+        // the outdated mark on the server
+        const onClickKeep = () => {
+            if (translation) {
+                saveTranslation(
+                    segment,
+                    translation.value,
+                    csrfToken,
+                    dispatch
+                );
+            }
+        };
+
         const onClickEdit = () => {
             setIsEditing(true);
             setEditingValue((translation && translation.value) || '');
         };
 
-        if (translation && translation.comment) {
+        if (translation && (translation.comment || translation.outdatedNote)) {
+            // The note leads, before the translator's avatar: it is about the
+            // source, while the avatar and comment say who translated it and when
+            const showNote = translation.outdatedNote && !translation.isErrored;
+            const translatedBy = translation.translatedBy;
+            if (showNote) {
+                note = (
+                    <CommentGroup>
+                        <Icon name="warning" />
+                        <strong>{translation.outdatedNote}.</strong>
+                        {isLocked ? null : (
+                            <ActionButton onClick={onClickKeep}>
+                                {gettext('Accept without edits')}
+                            </ActionButton>
+                        )}
+                    </CommentGroup>
+                );
+            }
             comment = (
                 <>
-                    {translation.comment}
+                    {translatedBy && translatedBy.avatar_url ? (
+                        <Avatar
+                            username={translatedBy.full_name}
+                            avatarUrl={translatedBy.avatar_url}
+                        />
+                    ) : null}
+                    <span>{translation.comment}</span>
                     {translation.isErrored ? (
                         <Icon name="warning" className="icon--red" />
-                    ) : (
+                    ) : isOutdated ? null : (
                         <Icon name="check" className="icon--green" />
                     )}
                 </>
             );
-
-            if (
-                translation.translatedBy &&
-                translation.translatedBy.avatar_url
-            ) {
-                comment = (
-                    <>
-                        <Avatar
-                            username={translation.translatedBy.full_name}
-                            avatarUrl={translation.translatedBy.avatar_url}
-                        />
-                        {comment}
-                    </>
-                );
-            }
         }
 
         if (!isLocked) {
             buttons.push(
-                <li key="edit">
-                    <ActionButton onClick={onClickEdit}>
-                        {translation ? gettext('Edit') : gettext('Translate')}
-                    </ActionButton>
-                </li>
+                <ActionButton key="edit" onClick={onClickEdit}>
+                    {translation ? gettext('Edit') : gettext('Translate')}
+                </ActionButton>
             );
         }
 
@@ -513,6 +607,8 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         className = 'incomplete';
     } else if (translation.isErrored) {
         className = 'errored';
+    } else if (isOutdated) {
+        className = 'outdated';
     }
 
     let valueClassName = '';
@@ -528,12 +624,23 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
                 </SegmentFieldLabel>
             )}
             <SegmentSource className={valueClassName}>
-                {segment.source}
+                {translation && translation.sourceDiff.length > 0 ? (
+                    <SourceDiff pieces={translation.sourceDiff} />
+                ) : (
+                    segment.source
+                )}
             </SegmentSource>
             <SegmentValue>{value}</SegmentValue>
             <SegmentToolbar>
-                <li key="comment">{comment}</li>
-                {buttons}
+                <li>
+                    <CommentGroups>
+                        {note}
+                        <CommentGroup>
+                            {comment}
+                            {buttons}
+                        </CommentGroup>
+                    </CommentGroups>
+                </li>
             </SegmentToolbar>
         </li>
     );
