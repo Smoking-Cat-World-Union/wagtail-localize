@@ -1,6 +1,8 @@
 import React, { FunctionComponent } from 'react';
 import gettext from 'gettext';
 
+import { useChosenObject } from '../../hooks/useChosenObject';
+
 interface PageAPI {
     id: number;
     title: string;
@@ -15,23 +17,17 @@ const PageChooser: FunctionComponent<PageChooserProps> = ({
     adminBaseUrl,
     pageId,
 }) => {
-    const [pageInfo, setPageInfo] = React.useState<PageAPI | null>(null);
-
-    React.useEffect(() => {
-        setPageInfo(null);
-
-        if (pageId) {
-            fetch(`${adminBaseUrl}localize/api/pages/${pageId}/`)
-                .then((response) => response.json())
-                .then(setPageInfo);
-        }
-    }, [pageId]);
+    const { info: pageInfo, isMissing } = useChosenObject<PageAPI>(
+        pageId ? `${adminBaseUrl}localize/api/pages/${pageId}/` : null
+    );
 
     // Render
     let classNames = ['chooser', 'page-chooser'];
     let inner;
     if (pageId) {
-        if (pageInfo) {
+        if (isMissing) {
+            inner = <p>{gettext('Page not found')}</p>;
+        } else if (pageInfo) {
             inner = (
                 <div className="chosen">
                     <span className="title">{pageInfo.title}</span>

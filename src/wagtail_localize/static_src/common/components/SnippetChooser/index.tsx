@@ -1,6 +1,8 @@
 import React, { FunctionComponent } from 'react';
 import gettext from 'gettext';
 
+import { useChosenObject } from '../../hooks/useChosenObject';
+
 interface SnippetAPI {
     id: string | number;
     title: string;
@@ -23,27 +25,26 @@ const SnippetChooser: FunctionComponent<SnippetChooserProps> = ({
     snippetModel,
     snippetId,
 }) => {
-    const [snippetInfo, setSnippetInfo] = React.useState<SnippetAPI | null>(
-        null
+    const { info: snippetInfo, isMissing } = useChosenObject<SnippetAPI>(
+        snippetId
+            ? `${adminBaseUrl}localize/api/snippets/${snippetModel.app_label}/${snippetModel.model_name}/${snippetId}/`
+            : null
     );
-
-    React.useEffect(() => {
-        setSnippetInfo(null);
-
-        if (snippetId) {
-            fetch(
-                `${adminBaseUrl}localize/api/snippets/${snippetModel.app_label}/${snippetModel.model_name}/${snippetId}/`
-            )
-                .then((response) => response.json())
-                .then(setSnippetInfo);
-        }
-    }, [snippetId]);
 
     // Render
     let classNames = ['chooser', 'snippet-chooser'];
     let inner;
     if (snippetId) {
-        if (snippetInfo) {
+        if (isMissing) {
+            inner = (
+                <p>
+                    {gettext('%s not found').replace(
+                        '%s',
+                        snippetModel.verbose_name
+                    )}
+                </p>
+            );
+        } else if (snippetInfo) {
             inner = (
                 <div className="chosen">
                     <span className="title">{snippetInfo.title}</span>

@@ -1,6 +1,8 @@
 import React, { FunctionComponent } from 'react';
 import gettext from 'gettext';
 
+import { useChosenObject } from '../../hooks/useChosenObject';
+
 interface DocumentAPI {
     id: number;
     title: string;
@@ -15,25 +17,19 @@ const DocumentChooser: FunctionComponent<DocumentChooserProps> = ({
     adminBaseUrl,
     documentId,
 }) => {
-    const [documentInfo, setDocumentInfo] = React.useState<DocumentAPI | null>(
-        null
+    const { info: documentInfo, isMissing } = useChosenObject<DocumentAPI>(
+        documentId
+            ? `${adminBaseUrl}localize/api/documents/${documentId}/`
+            : null
     );
-
-    React.useEffect(() => {
-        setDocumentInfo(null);
-
-        if (documentId) {
-            fetch(`${adminBaseUrl}localize/api/documents/${documentId}/`)
-                .then((response) => response.json())
-                .then(setDocumentInfo);
-        }
-    }, [documentId]);
 
     // Render
     let classNames = ['chooser', 'document-chooser'];
     let inner;
     if (documentId) {
-        if (documentInfo) {
+        if (isMissing) {
+            inner = <p>{gettext('Document not found')}</p>;
+        } else if (documentInfo) {
             inner = (
                 <div className="chosen">
                     <span className="title">{documentInfo.title}</span>

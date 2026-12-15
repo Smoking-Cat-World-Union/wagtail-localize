@@ -1,6 +1,8 @@
 import React, { FunctionComponent } from 'react';
 import gettext from 'gettext';
 
+import { useChosenObject } from '../../hooks/useChosenObject';
+
 interface ImageAPI {
     id: number;
     title: string;
@@ -20,23 +22,17 @@ const ImageChooser: FunctionComponent<ImageChooserProps> = ({
     adminBaseUrl,
     imageId,
 }) => {
-    const [imageInfo, setImageInfo] = React.useState<ImageAPI | null>(null);
-
-    React.useEffect(() => {
-        setImageInfo(null);
-
-        if (imageId) {
-            fetch(`${adminBaseUrl}localize/api/images/${imageId}/`)
-                .then((response) => response.json())
-                .then(setImageInfo);
-        }
-    }, [imageId]);
+    const { info: imageInfo, isMissing } = useChosenObject<ImageAPI>(
+        imageId ? `${adminBaseUrl}localize/api/images/${imageId}/` : null
+    );
 
     // Render
     let classNames = ['chooser', 'image-chooser'];
     let inner;
     if (imageId) {
-        if (imageInfo) {
+        if (isMissing) {
+            inner = <p>{gettext('Image not found')}</p>;
+        } else if (imageInfo) {
             inner = (
                 <div className="chosen">
                     <div className="preview-image">
