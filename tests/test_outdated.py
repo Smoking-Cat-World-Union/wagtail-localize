@@ -5,13 +5,31 @@ from wagtail_localize.outdated import (
     OUTDATED_KIND_TEXT,
     SPACING,
     classify_change,
+    normalise_spacing,
     pair_changes,
+    plan_carry_over,
     remap_links,
     source_diff,
 )
 
 
 THRESHOLD = 0.5
+
+
+class TestNormaliseSpacing(SimpleTestCase):
+    def test_decomposed_and_precomposed_letters_are_equal(self):
+        decomposed = "Jede v Pra" + "c" + chr(0x30C) + "e"  # c + combining caron
+        precomposed = "Jede v Pra" + chr(0x10D) + "e"
+        self.assertEqual(normalise_spacing(decomposed), normalise_spacing(precomposed))
+
+    def test_soft_hyphen_and_zero_width_characters_are_invisible(self):
+        # soft hyphen, zero width space, non-joiner, joiner, word joiner, BOM
+        for code_point in (0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF):
+            with self.subTest(code_point=hex(code_point)):
+                self.assertEqual(
+                    normalise_spacing("Jede v Pra" + chr(code_point) + "ze"),
+                    normalise_spacing("Jede v Praze"),
+                )
 
 
 class TestClassifyChange(SimpleTestCase):
@@ -124,6 +142,318 @@ class TestPairChanges(SimpleTestCase):
         )
 
         self.assertEqual(pairs, [("new", "plain", SPACING)])
+
+
+def recipient(key, context_key, context_path, data):
+    return (key, context_key, context_path, data)
+
+
+def donor(
+    key,
+    context_key,
+    context_path,
+    data,
+    *,
+    orphan=False,
+    removed_now=False,
+    outdated=False,
+    updated_at=0,
+):
+    return (
+        key,
+        context_key,
+        context_path,
+        data,
+        orphan,
+        removed_now,
+        outdated,
+        updated_at,
+    )
+
+
+class TestPlanCarryOver(SimpleTestCase):
+    def test_moved_paragraph_takes_the_translation_from_its_old_block(self):
+        pairs = plan_carry_over(
+            recipients=[recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            donors=[
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                )
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "old", SPACING)])
+
+    def test_tag_only_difference_is_a_formatting_match(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient("new", "ctx-a", "stream.a", "Jede v Praze <b>na vylet</b>")
+            ],
+            donors=[
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                )
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_FORMATTING)])
+
+    def test_exact_match_beats_a_formatting_match_listed_before_it(self):
+        pairs = plan_carry_over(
+            recipients=[recipient("new", "ctx-a", "stream.a", "Jede v Praze na vylet")],
+            donors=[
+                donor(
+                    "bold",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze <b>na vylet</b>",
+                    orphan=True,
+                ),
+                donor(
+                    "plain",
+                    "ctx-b",
+                    "stream.b",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                ),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "plain", SPACING)])
+
+    def test_reworded_sentence_in_the_same_block_is_a_fuzzy_match(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient("new", "ctx-a", "stream.a", "Jede v Praze na dlouhy vylet")
+            ],
+            donors=[
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                )
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_TEXT)])
+
+    def test_exact_twin_elsewhere_takes_the_orphan_away_from_a_fuzzy_match(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient(
+                    "reworded", "ctx-a", "stream.a", "Jede v Praze na dlouhy vylet"
+                ),
+                recipient("moved", "ctx-b", "stream.b", "Jede v Praze na vylet"),
+            ],
+            donors=[
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                )
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("moved", "old", SPACING)])
+
+    def test_one_exact_donor_serves_every_recipient_with_its_text(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient("copy-1", "ctx-b", "stream.b", "Jede v Praze na vylet"),
+                recipient("copy-2", "ctx-c", "stream.c", "Jede v Praze na vylet"),
+                recipient("copy-3", "ctx-d", "stream.d", "Jede v Praze na vylet"),
+            ],
+            donors=[
+                donor(
+                    "source",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                )
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(
+            pairs,
+            [
+                ("copy-1", "source", SPACING),
+                ("copy-2", "source", SPACING),
+                ("copy-3", "source", SPACING),
+            ],
+        )
+
+    def test_a_donor_that_is_not_outdated_beats_an_outdated_one(self):
+        pairs = plan_carry_over(
+            recipients=[recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            donors=[
+                donor(
+                    "outdated",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    outdated=True,
+                ),
+                donor("current", "ctx-a", "stream.a", "Jede v Praze na vylet"),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "current", SPACING)])
+
+    def test_a_donor_removed_by_this_edit_beats_a_live_one(self):
+        pairs = plan_carry_over(
+            recipients=[recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            donors=[
+                donor("live", "ctx-a", "stream.a", "Jede v Praze na vylet"),
+                donor(
+                    "removed",
+                    "ctx-c",
+                    "stream.c",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    removed_now=True,
+                ),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "removed", SPACING)])
+
+    def test_a_live_donor_beats_an_older_orphan(self):
+        pairs = plan_carry_over(
+            recipients=[recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            donors=[
+                donor(
+                    "older",
+                    "ctx-c",
+                    "stream.c",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    updated_at=9,
+                ),
+                donor(
+                    "live", "ctx-a", "stream.a", "Jede v Praze na vylet", updated_at=1
+                ),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "live", SPACING)])
+
+    def test_a_donor_sharing_a_longer_block_path_beats_one_sharing_less(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient(
+                    "new", "ctx-b", "stream.column.paragraph", "Jede v Praze na vylet"
+                )
+            ],
+            donors=[
+                donor(
+                    "elsewhere",
+                    "ctx-a",
+                    "stream.other",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                ),
+                donor(
+                    "same-column",
+                    "ctx-c",
+                    "stream.column.heading",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                ),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "same-column", SPACING)])
+
+    def test_a_newer_donor_beats_an_older_one_of_the_same_kind(self):
+        pairs = plan_carry_over(
+            recipients=[recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            donors=[
+                donor(
+                    "older",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    updated_at=1,
+                ),
+                donor(
+                    "newer",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    updated_at=2,
+                ),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "newer", SPACING)])
+
+    def test_a_live_donor_is_never_used_for_a_fuzzy_match(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient("new", "ctx-a", "stream.a", "Jede v Praze na dlouhy vylet")
+            ],
+            donors=[
+                donor("live", "ctx-a", "stream.a", "Jede v Praze na vylet"),
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_spacing_only_twin_in_another_block_is_a_spacing_match(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient("new", "ctx-b", "stream.b", "Jede v  Praze na vylet")
+            ],
+            donors=[
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                )
+            ],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("new", "old", SPACING)])
+
+    def test_duplicated_block_copies_the_translation_of_its_live_original(self):
+        pairs = plan_carry_over(
+            recipients=[
+                recipient("copy", "ctx-b", "stream.b", "Jede v Praze na vylet")
+            ],
+            donors=[donor("original", "ctx-a", "stream.a", "Jede v Praze na vylet")],
+            threshold=THRESHOLD,
+        )
+
+        self.assertEqual(pairs, [("copy", "original", SPACING)])
 
 
 HREF_A = {"href": "https://example.com/a"}
