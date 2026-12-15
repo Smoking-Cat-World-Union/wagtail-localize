@@ -12,7 +12,9 @@ Everything in this module is pure: it works on plain strings, with no database.
 """
 
 import re
+import unicodedata
 
+from collections import namedtuple
 from difflib import SequenceMatcher
 
 from bs4 import BeautifulSoup
@@ -30,10 +32,23 @@ OUTDATED_KIND_TEXT = "text"
 SPACING = "spacing"
 
 
+# Soft hyphen, zero width space, zero width non-joiner and joiner, word joiner, BOM.
+# Invisible to the reader, so an edit that only adds or removes one is no edit at all.
+INVISIBLE_RE = re.compile(
+    "[" + "".join(map(chr, (0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF))) + "]"
+)
+
+
 def normalise_spacing(text):
-    """Turns every run of whitespace, no-break spaces included, into one space."""
+    """
+    Turns every run of whitespace, no-break spaces included, into one space.
+
+    Letters are composed (NFC) and invisible characters dropped first, so two strings
+    that read the same compare equal.
+    """
+    composed = INVISIBLE_RE.sub("", unicodedata.normalize("NFC", text))
     # str.split() with no argument already splits on U+00A0; only the entity needs help.
-    return " ".join(text.replace("&nbsp;", " ").split())
+    return " ".join(composed.replace("&nbsp;", " ").split())
 
 
 LINE_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -252,3 +267,141 @@ def source_diff(old, new):
         add(DIFF_REMOVED, old_tokens[old_start:old_end])
         add(DIFF_ADDED, new_tokens[new_start:new_end])
     return pieces
+
+
+Recipient = namedtuple("Recipient", "key context_key context_path data")
+Donor = namedtuple(
+    "Donor",
+    "key context_key context_path data is_orphan removed_now is_outdated updated_at",
+)
+
+# Tiers 1 and 2 of `plan_carry_over`: exact matches by text, strongest first.
+EXACT_TIERS = (
+    (SPACING, normalise_spacing),
+    (OUTDATED_KIND_FORMATTING, comparable_text),
+)
+
+
+def plan_carry_over(recipients, donors, threshold):
+    """
+    Decides which translation each untranslated string of an object is carried from.
+
+    The whole object is matched at once, strongest tier first, so a block's exact twin
+    elsewhere in the object always beats a fuzzy match inside the block. Otherwise a
+    block that lost its sentence to an edit could spend an orphan on a weak fuzzy match
+    while the exact twin of that sentence, in another block, stays untranslated. For the
+    same reason an orphan used by an exact match is not also offered to a fuzzy one.
+
+    Among equally strong exact donors the first wins (see `donor_preference`).
+
+    Args:
+        recipients: list of (key, context_key, context_path, data) for the current
+            strings that have no translation in the locale.
+        donors: list of (key, context_key, context_path, data, is_orphan, removed_now,
+            is_outdated, updated_at) for every translation of the object in the locale.
+            An orphan's (context, string) is no longer current.
+
+    Returns:
+        list of (recipient_key, donor_key, kind), `kind` as in `classify_change`.
+    """
+    recipients = [Recipient(*row) for row in recipients]
+    donors = [Donor(*row) for row in donors]
+
+    pairs = exact_pairs(recipients, donors)
+    served = {recipient_key for recipient_key, _donor_key, _kind in pairs}
+    used_donors = {donor_key for _recipient_key, donor_key, _kind in pairs}
+    pairs += same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold)
+    return pairs
+
+
+def exact_pairs(recipients, donors):
+    # Donors grouped by their text once per tier, so each recipient is a lookup.
+    tiers = [
+        (kind, text_of, group_by_text(donors, text_of)) for kind, text_of in EXACT_TIERS
+    ]
+    pairs = []
+    for recipient in recipients:
+        for kind, text_of, donors_by_text in tiers:
+            candidates = donors_by_text.get(text_of(recipient.data))
+            if candidates:
+                best = donor_preference(recipient, candidates)[0]
+                pairs.append((recipient.key, best.key, kind))
+                break
+    return pairs
+
+
+def group_by_text(donors, text_of):
+    """text -> the donors with that text, in input order."""
+    groups = {}
+    for donor in donors:
+        groups.setdefault(text_of(donor.data), []).append(donor)
+    return groups
+
+
+def donor_preference(recipient, donors):
+    """
+    The donors in the order `recipient` should take them, first one wins.
+
+    Ranked by, most important first: not outdated; an orphan removed by this very edit,
+    then live strings, then older orphans; the longest block path shared with the
+    recipient; the most recently updated. Each rule is a stable sort, applied least
+    important first, so the last pass decides.
+    """
+    ordered = sorted(donors, key=lambda donor: donor.updated_at, reverse=True)
+    ordered.sort(
+        key=lambda donor: -shared_path_depth(recipient.context_path, donor.context_path)
+    )
+    ordered.sort(key=removal_rank)
+    ordered.sort(key=lambda donor: donor.is_outdated)
+    return ordered
+
+
+def removal_rank(donor):
+    if donor.removed_now:
+        return 0
+    if not donor.is_orphan:
+        return 1
+    return 2
+
+
+def shared_path_depth(path_a, path_b):
+    """How many leading dot-separated components two context paths have in common."""
+    depth = 0
+    for part_a, part_b in zip(path_a.split("."), path_b.split("."), strict=False):
+        if part_a != part_b:
+            break
+        depth += 1
+    return depth
+
+
+def same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold):
+    """
+    Fuzzy matches inside each block, from the orphans no exact match has taken.
+
+    Live strings never take part: a live string is still in the source, so it is
+    another sentence, not an older version of this one.
+    """
+    pairs = []
+    for context_key in dict.fromkeys(recipient.context_key for recipient in recipients):
+        new_strings = [
+            (recipient.key, recipient.data)
+            for recipient in recipients
+            if recipient.context_key == context_key and recipient.key not in served
+        ]
+        orphans = sorted(
+            (
+                donor
+                for donor in donors
+                if donor.is_orphan
+                and donor.context_key == context_key
+                and donor.key not in used_donors
+            ),
+            key=lambda donor: donor.updated_at,
+            reverse=True,
+        )
+        pairs += pair_changes(
+            new_strings=new_strings,
+            orphans=[(donor.key, donor.data) for donor in orphans],
+            threshold=threshold,
+        )
+    return pairs
