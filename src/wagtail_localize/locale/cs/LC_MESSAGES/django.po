@@ -224,3 +224,7 @@ msgstr "Libovolná změna"
 
 msgid "Text change only"
 msgstr "Jen změna textu"
+
+#, python-brace-format
+msgid "'{object}' in {source_locale} has changed since the last translation sync."
+msgstr "'{object}' ({source_locale}) se od poslední synchronizace překladů změnil."
