@@ -1917,6 +1917,7 @@ class TestGetEditTranslationView(EditTranslationTestData, TestCase):
             "has changed since the last translation sync", messages[0].message
         )
         self.assertNotIn("data model", messages[0].message)
+        self.assertIn("The title", messages[0].message)
 
     def test_schema_notice_when_the_source_changed_and_the_schema_is_old(self):
         self.edit_source_page()

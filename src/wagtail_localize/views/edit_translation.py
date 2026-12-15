@@ -922,7 +922,7 @@ def edit_translation(request, translation: Translation, instance):
             notice = _(
                 "'{object}' in {source_locale} has changed since the last translation sync."
             ).format(
-                object=capfirst(source_instance._meta.verbose_name),
+                object=str(source_instance),
                 source_locale=translation.source.locale.get_display_name(),
             )
 
