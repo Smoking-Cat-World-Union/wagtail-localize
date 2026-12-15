@@ -1109,6 +1109,25 @@ class TranslationSource(models.Model):
         )
         return current != self._stored_segment_keys()
 
+    def source_published_since_sync(self, instance=None):
+        """
+        Returns True if the source object was published after this source was
+        last synced, which is the usual reason for its segments to differ.
+
+        `last_updated_at` is set whenever the content is extracted from the
+        database (`get_or_create_from_instance`, `update_from_db`), and the
+        database row of a draft-capable object only changes on publish, so the
+        object's `last_published_at` is later exactly when it was published
+        since. Returns False for objects that don't record a publish date.
+        """
+        if instance is None:
+            instance = self.get_source_instance()
+
+        last_published_at = getattr(instance, "last_published_at", None)
+        return (
+            last_published_at is not None and last_published_at > self.last_updated_at
+        )
+
     @staticmethod
     def _comparable_segment_value(segment):
         """

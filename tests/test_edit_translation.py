@@ -1891,9 +1891,18 @@ class TestGetEditTranslationView(EditTranslationTestData, TestCase):
             Permission.objects.get(codename="submit_translation")
         )
 
-    def edit_source_page(self):
+    def edit_source_page(self, publish=False):
         self.page.test_charfield = "Changed in the source"
-        self.page.save()
+        if publish:
+            self.page.save_revision().publish()
+        else:
+            self.page.save()
+
+    def make_schema_out_of_date(self):
+        # note: we reset test app migrations on a regular basis, so
+        # this sets a stub initial schema version.
+        self.page_source.schema_version = "0001_initial_stub"
+        self.page_source.save()
 
     def test_no_sync_notice_when_the_source_is_unchanged(self):
         self.assertEqual(self.edit_page_messages(), [])
@@ -1919,10 +1928,23 @@ class TestGetEditTranslationView(EditTranslationTestData, TestCase):
         self.assertNotIn("data model", messages[0].message)
         self.assertIn("The title", messages[0].message)
 
-    def test_schema_notice_when_the_source_changed_and_the_schema_is_old(self):
+    def test_content_notice_when_the_source_was_published_even_if_the_schema_is_old(
+        self,
+    ):
+        self.edit_source_page(publish=True)
+        self.make_schema_out_of_date()
+
+        messages = self.edit_page_messages()
+
+        self.assertEqual(len(messages), 1)
+        self.assertIn(
+            "has changed since the last translation sync", messages[0].message
+        )
+        self.assertNotIn("data model", messages[0].message)
+
+    def test_schema_notice_when_nothing_was_published_and_the_schema_is_old(self):
         self.edit_source_page()
-        self.page_source.schema_version = "0001_initial_stub"
-        self.page_source.save()
+        self.make_schema_out_of_date()
 
         messages = self.edit_page_messages()
 

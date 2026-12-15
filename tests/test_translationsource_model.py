@@ -1461,3 +1461,22 @@ class TestCarryOverAcrossBlocks(TestCase):
         self.assertEqual(carried.data, "Goes to Prague on a trip")
         self.assertEqual(carried.outdated_kind, "text")
         self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")
+
+    def test_published_since_sync_after_publishing_an_edit(self):
+        self.page.test_charfield = "Published edit"
+        self.page.save_revision().publish()
+
+        self.assertTrue(self.source.source_published_since_sync())
+
+    def test_not_published_since_sync_after_a_plain_save(self):
+        self.page.test_charfield = "Saved edit"
+        self.page.save()
+
+        self.assertFalse(self.source.source_published_since_sync())
+
+    def test_not_published_since_sync_once_the_source_was_synced(self):
+        self.page.test_charfield = "Published edit"
+        self.page.save_revision().publish()
+        self.source.update_from_db()
+
+        self.assertFalse(self.source.source_published_since_sync())

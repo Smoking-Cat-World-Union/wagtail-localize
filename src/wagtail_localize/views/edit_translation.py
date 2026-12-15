@@ -913,7 +913,13 @@ def edit_translation(request, translation: Translation, instance):
     # Tell the user when a translation sync would change the translated content,
     # and offer the sync to those who may run it.
     if translation.source.sync_would_change():
-        if translation.source.schema_out_of_date():
+        # A source published since the last sync changed because of that.
+        # Otherwise its segments differ although nothing was published, which a
+        # newer schema explains.
+        if (
+            not translation.source.source_published_since_sync(source_instance)
+            and translation.source.schema_out_of_date()
+        ):
             notice = _(
                 "The data model for '{model_name}' has been changed since the last translation sync. "
                 "If any new fields have been added recently, these may not be visible until the next translation sync."
