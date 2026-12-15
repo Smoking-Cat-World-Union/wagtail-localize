@@ -1320,3 +1320,144 @@ class TestSyncWouldChange(TestCase):
         self.page.test_snippet = second
         self.page.save()
         self.assertTrue(self.source.sync_would_change())
+
+
+class TestCarryOverAcrossBlocks(TestCase):
+    """
+    Text that moves, duplicates or changes between the blocks of one StreamField keeps
+    its translation: the refresh matches the whole object, not one block at a time.
+    """
+
+    def setUp(self):
+        self.fr_locale = Locale.objects.create(language_code="fr")
+        self.page = create_test_page(title="Test page", slug="test-page")
+        self.source, created = TranslationSource.get_or_create_from_instance(self.page)
+        Translation.objects.create(source=self.source, target_locale=self.fr_locale)
+        self.set_blocks([("a", "<p>Jede v Praze na vylet</p>")])
+        self.translate("a", "Jede v Praze na vylet", "Goes to Prague on a trip")
+
+    def set_blocks(self, blocks):
+        """Replaces the StreamField with rich text blocks given as (block id, html)."""
+        self.page.test_streamfield = StreamValue(
+            TestPage.test_streamfield.field.stream_block,
+            [
+                {"id": block_id, "type": "test_richtextblock", "value": html}
+                for block_id, html in blocks
+            ],
+            is_lazy=True,
+        )
+        self.page.save_revision().publish()
+        self.source.update_from_db()
+
+    def translate(self, block_id, source_data, data):
+        return StringTranslation.objects.create(
+            translation_of=String.objects.get(data=source_data),
+            context=TranslationContext.objects.get(
+                object_id=self.page.translation_key,
+                path=f"test_streamfield.{block_id}",
+            ),
+            locale=self.fr_locale,
+            data=data,
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+        )
+
+    def in_block(self, block_id):
+        return StringTranslation.objects.get(
+            context__path=f"test_streamfield.{block_id}", locale=self.fr_locale
+        )
+
+    def test_text_moved_to_another_block_keeps_its_translation_unmarked(self):
+        self.set_blocks([("b", "<p>Jede v Praze na vylet</p>")])
+
+        carried = self.in_block("b")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertEqual(carried.outdated_kind, "")
+
+    def test_tag_only_difference_across_blocks_is_marked_formatting(self):
+        self.set_blocks([("b", "<p>Jede v Praze <b>na vylet</b></p>")])
+
+        carried = self.in_block("b")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertEqual(carried.outdated_kind, "formatting")
+        self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")
+
+    def test_duplicated_block_gets_its_own_copy_and_the_original_keeps_its_own(self):
+        self.set_blocks(
+            [
+                ("a", "<p>Jede v Praze na vylet</p>"),
+                ("b", "<p>Jede v Praze na vylet</p>"),
+            ]
+        )
+
+        copy = self.in_block("b")
+        original = self.in_block("a")
+        self.assertEqual(copy.data, "Goes to Prague on a trip")
+        self.assertNotEqual(copy.id, original.id)
+
+    def test_link_carried_from_a_removed_block_keeps_its_target_when_ids_renumber(self):
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Prvni <a href="https://example.com/a">odkaz</a> a '
+                    '<a href="https://example.com/b">druhy</a> tady</p>',
+                )
+            ]
+        )
+        self.translate(
+            "a",
+            'Prvni <a id="a1">odkaz</a> a <a id="a2">druhy</a> tady',
+            'First <a id="a1">link</a> and <a id="a2">second</a> here',
+        )
+
+        # The first link is gone, so the surviving link becomes a1 in the new block
+        self.set_blocks(
+            [
+                (
+                    "b",
+                    '<p>Prvni odkaz a <a href="https://example.com/b">druhy</a> tady</p>',
+                )
+            ]
+        )
+
+        self.assertEqual(
+            self.in_block("b").data, 'First link and <a id="a1">second</a> here'
+        )
+
+    def test_carry_that_the_target_links_cannot_take_creates_no_row(self):
+        self.set_blocks(
+            [("a", '<p>Prvni <a href="https://example.com/a">odkaz</a> tady</p>')]
+        )
+        self.translate(
+            "a",
+            'Prvni <a id="a1">odkaz</a> tady',
+            'First <a id="a1">link</a> here',
+        )
+        self.set_blocks([("c", "<p>Jine uplne</p>")])
+        # The orphaned translation now uses an id its source never had. Saving through
+        # save() would flag it as an error, so the row is written around it on purpose.
+        StringTranslation.objects.filter(
+            translation_of__data='Prvni <a id="a1">odkaz</a> tady'
+        ).update(data='First <a id="a1">link</a> and <a id="a3">x</a> here')
+
+        self.set_blocks(
+            [
+                ("c", "<p>Jine uplne</p>"),
+                ("d", '<p>Prvni <a href="https://example.com/a">odkaz</a> tady</p>'),
+            ]
+        )
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                context__path="test_streamfield.d"
+            ).exists()
+        )
+
+    def test_carry_from_an_outdated_donor_inherits_its_original_source(self):
+        self.set_blocks([("a", "<p>Jede v Praze na dlouhy vylet</p>")])
+        self.set_blocks([("b", "<p>Jede v Praze na dlouhy vylet</p>")])
+
+        carried = self.in_block("b")
+        self.assertEqual(carried.data, "Goes to Prague on a trip")
+        self.assertEqual(carried.outdated_kind, "text")
+        self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")

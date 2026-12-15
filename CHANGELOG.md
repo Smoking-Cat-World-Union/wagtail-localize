@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The translation editor shows an outdated translation's source with what changed since it was translated (added text highlighted, removed text struck through and left out of a copy), a note saying whether the formatting or the text changed, and an "Accept without edits" button that clears the mark. Saving the translation clears it too.
 - Machine translation retranslates strings whose source text changed and leaves formatting-only changes to a translator.
 - The translations report can filter translations holding outdated strings: any change, or text changes only.
+- Translations follow text between blocks. Text cut and pasted into another block, or a duplicated block, reuses the translation it had elsewhere in the same object: unmarked when the text is the same, marked outdated when only the formatting differs. Reworded sentences are still matched only within their own block. Comparison ignores Unicode composition and invisible characters such as soft hyphens.
 
 ### Changed
 

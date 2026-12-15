@@ -1,7 +1,7 @@
 import json
 import uuid
 
-from collections import Counter, defaultdict
+from collections import Counter
 
 import polib
 
@@ -64,7 +64,7 @@ from .outdated import (
     OUTDATED_KIND_FORMATTING,
     OUTDATED_KIND_TEXT,
     SPACING,
-    pair_changes,
+    plan_carry_over,
     remap_links,
 )
 from .segments import (
@@ -619,14 +619,16 @@ class TranslationSource(models.Model):
 
     def carry_over_translations(self, stale_attrs):
         """
-        Reuses the translation of an edited sentence for its new version.
+        Reuses the translations of sentences that were edited, moved or duplicated.
 
-        A `StringTranslation` belongs to one exact `String`, so any edit to a source
-        sentence leaves the new `String` untranslated and its old translation orphaned.
-        For every target locale that has a `Translation` of this source, each new
-        string is matched with the orphaned translation it was edited from (see
-        `outdated.pair_changes`) and gets a copy of it, flagged as outdated unless the
-        edit was whitespace only. The orphan is left alone so that reverting the source
+        A `StringTranslation` belongs to one exact `String` in one context (block path),
+        so an edit, a cut and paste into another block, or a duplicated block leaves the
+        new (context, string) without a translation while the old one is orphaned. For
+        every target locale that has a `Translation` of this source, the whole object is
+        matched at once (`outdated.plan_carry_over`): exact text first, from any block,
+        then formatting only, then a fuzzy match within the same block. Each untranslated
+        string gets a copy of its donor's translation, flagged as outdated unless the
+        change was whitespace only. The donor is left alone, so that reverting the source
         finds it again.
 
         `stale_attrs` maps (context id, string id) to the link attributes of the segments
@@ -638,85 +640,109 @@ class TranslationSource(models.Model):
             DEFAULT_OUTDATED_SIMILARITY_THRESHOLD,
         )
 
-        current_strings = {}  # context id -> {string id: String}
+        segments = {}  # (context id, string id) -> StringSegment
         current_attrs = {}  # (context id, string id) -> link attributes
-        for segment in self.stringsegment_set.select_related("string"):
-            strings = current_strings.setdefault(segment.context_id, {})
-            strings[segment.string_id] = segment.string
-            current_attrs[(segment.context_id, segment.string_id)] = (
-                json.loads(segment.attrs or "null") or {}
-            )
+        for segment in self.stringsegment_set.select_related("string", "context"):
+            key = (segment.context_id, segment.string_id)
+            segments[key] = segment
+            current_attrs[key] = json.loads(segment.attrs or "null") or {}
 
-        if not current_strings:
+        if not segments:
             return
 
         for locale_id in self.translations.values_list("target_locale_id", flat=True):
-            existing = defaultdict(list)  # context id -> [StringTranslation]
-            for string_translation in StringTranslation.objects.filter(
-                locale_id=locale_id, context_id__in=current_strings
-            ).select_related("translation_of", "outdated_from"):
-                existing[string_translation.context_id].append(string_translation)
+            self._carry_over_locale(
+                locale_id=locale_id,
+                segments=segments,
+                current_attrs=current_attrs,
+                stale_attrs=stale_attrs,
+                threshold=threshold,
+            )
 
-            for context_id, strings in current_strings.items():
-                self._carry_over_context(
-                    locale_id=locale_id,
-                    context_id=context_id,
-                    strings=strings,
-                    existing=existing[context_id],
-                    threshold=threshold,
-                    old_attrs=stale_attrs,
-                    new_attrs=current_attrs,
-                )
-
-    def _carry_over_context(
-        self,
-        locale_id,
-        context_id,
-        strings,
-        existing,
-        threshold,
-        old_attrs,
-        new_attrs,
+    def _carry_over_locale(
+        self, locale_id, segments, current_attrs, stale_attrs, threshold
     ):
-        translated_ids = {t.translation_of_id for t in existing}
-        new_strings = [
-            (string, string.data)
-            for string_id, string in strings.items()
-            if string_id not in translated_ids
-        ]
-        orphans = sorted(
-            (t for t in existing if t.translation_of_id not in strings),
-            key=lambda t: t.updated_at,
-            reverse=True,
+        """One target locale's pass of `carry_over_translations`."""
+        # Any row wins over a carry, errored ones included
+        translated = set(
+            StringTranslation.objects.filter(
+                locale_id=locale_id, context__object_id=self.object_id
+            ).values_list("context_id", "translation_of_id")
         )
-        if not new_strings or not orphans:
+        recipients = [
+            (key, segment.context_id, segment.context.path, segment.string.data)
+            for key, segment in segments.items()
+            if key not in translated
+        ]
+        if not recipients:
             return
 
-        orphans_by_id = {t.id: t for t in orphans}
-        pairs = pair_changes(
-            new_strings=new_strings,
-            orphans=[(t.id, t.translation_of.data) for t in orphans],
-            threshold=threshold,
+        donor_rows = list(
+            StringTranslation.objects.filter(
+                locale_id=locale_id,
+                context__object_id=self.object_id,
+                has_error=False,
+            ).select_related("translation_of", "outdated_from", "context")
         )
-        for new_string, orphan_id, kind in pairs:
-            orphan = orphans_by_id[orphan_id]
-            outdated_kind, outdated_from = self._outdated_mark(orphan, kind)
-            StringTranslation.objects.create(
-                translation_of=new_string,
+        donors = []
+        for row in donor_rows:
+            key = (row.context_id, row.translation_of_id)
+            is_orphan = key not in segments
+            donors.append(
+                (
+                    row.id,
+                    row.context_id,
+                    row.context.path,
+                    row.translation_of.data,
+                    is_orphan,
+                    is_orphan and key in stale_attrs,
+                    bool(row.outdated_kind),
+                    row.updated_at,
+                )
+            )
+
+        donor_rows_by_id = {row.id: row for row in donor_rows}
+        for recipient_key, donor_id, kind in plan_carry_over(
+            recipients=recipients, donors=donors, threshold=threshold
+        ):
+            context_id, string_id = recipient_key
+            donor = donor_rows_by_id[donor_id]
+            segment = segments[recipient_key]
+            donor_key = (donor.context_id, donor.translation_of_id)
+            if donor_key in segments:
+                old_attrs = current_attrs[donor_key]
+            else:
+                old_attrs = stale_attrs.get(donor_key)
+
+            data = remap_links(
+                translation=donor.data,
+                old_source=donor.translation_of.data,
+                new_source=segment.string.data,
+                old_attrs=old_attrs,
+                new_attrs=current_attrs[recipient_key],
+            )
+            # A row that fails validation is saved as an error, which hides it and blocks
+            # its slot for good, so a carry the new links cannot take is skipped instead.
+            try:
+                validate_translation_links(segment.string.data, data)
+            except ValueError:
+                continue
+
+            outdated_kind, outdated_from = self._outdated_mark(donor, kind)
+            # get_or_create, not bulk_create: it runs save() (the error check, and the
+            # title to draft_title signal), and it tolerates a concurrent sync.
+            StringTranslation.objects.get_or_create(
+                translation_of_id=string_id,
                 locale_id=locale_id,
                 context_id=context_id,
-                data=remap_links(
-                    translation=orphan.data,
-                    old_source=orphan.translation_of.data,
-                    new_source=new_string.data,
-                    old_attrs=old_attrs.get((context_id, orphan.translation_of_id)),
-                    new_attrs=new_attrs[(context_id, new_string.id)],
-                ),
-                translation_type=orphan.translation_type,
-                tool_name=orphan.tool_name,
-                last_translated_by=orphan.last_translated_by,
-                outdated_kind=outdated_kind,
-                outdated_from=outdated_from,
+                defaults={
+                    "data": data,
+                    "translation_type": donor.translation_type,
+                    "tool_name": donor.tool_name,
+                    "last_translated_by": donor.last_translated_by,
+                    "outdated_kind": outdated_kind,
+                    "outdated_from": outdated_from,
+                },
             )
 
     @staticmethod
