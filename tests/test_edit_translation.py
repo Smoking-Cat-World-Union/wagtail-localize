@@ -2169,6 +2169,46 @@ class TestEditTranslationOutdatedProps(EditTranslationTestData, TestCase):
         self.assertEqual(translation["source_diff"], [])
 
 
+class TestEditTranslationRepeatedSentence(EditTranslationTestData, TestCase):
+    def test_every_copy_of_a_repeated_sentence_gets_its_translation(self):
+        page = self.home_page.add_child(
+            instance=TestPage(
+                title="Repeated",
+                slug="repeated",
+                test_richtextfield="<p>Same sentence.</p><p>Same sentence.</p>",
+            )
+        )
+        source, created = TranslationSource.get_or_create_from_instance(page)
+        translation = Translation.objects.create(
+            source=source, target_locale=self.fr_locale
+        )
+        translation.save_target()
+        segments = source.stringsegment_set.filter(string__data="Same sentence.")
+        self.assertEqual(segments.count(), 2)
+        StringTranslation.objects.create(
+            translation_of=segments[0].string,
+            context=segments[0].context,
+            locale=self.fr_locale,
+            data="Même phrase.",
+        )
+
+        response = self.client.get(
+            reverse(
+                "wagtailadmin_pages:edit",
+                args=[page.get_translation(self.fr_locale).id],
+            )
+        )
+
+        props = json.loads(response.context["props"])
+        translated = {
+            t["segment_id"]: t["data"] for t in props["initialStringTranslations"]
+        }
+        self.assertEqual(
+            translated,
+            {segment.id: "Même phrase." for segment in segments},
+        )
+
+
 class TestPublishTranslation(EditTranslationTestData, APITestCase):
     def test_publish_page_translation(self):
         StringTranslation.objects.create(

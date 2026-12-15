@@ -105,6 +105,10 @@ class StringTranslationSerializer(serializers.ModelSerializer):
         )
 
     def get_segment_id(self, translation):
+        # A sentence repeated in one field shares its translation between segments;
+        # the editor's initial props name each of them explicitly
+        if "segment_id" in self.context:
+            return self.context["segment_id"]
         if "translation_source" in self.context:
             translation_source = self.context["translation_source"]
             return (
@@ -638,6 +642,12 @@ def edit_translation(request, translation: Translation, instance):
 
     string_segments = translation.source.stringsegment_set.all().order_by("order")
     string_translations = string_segments.get_translations(translation.target_locale)
+    # Every segment of a (string, context) pair shows the same translation
+    segment_ids = defaultdict(list)
+    for segment_id, string_id, context_id in string_segments.values_list(
+        "id", "string_id", "context_id"
+    ):
+        segment_ids[(string_id, context_id)].append(segment_id)
 
     overridable_segments = translation.source.overridablesegment_set.all().order_by(
         "order"
@@ -1048,11 +1058,22 @@ def edit_translation(request, translation: Translation, instance):
                 # We serialize the translation data using Django REST Framework.
                 # This gives us a consistent representation with the APIs so we
                 # can dynamically update translations in the view.
-                "initialStringTranslations": StringTranslationSerializer(
-                    string_translations,
-                    many=True,
-                    context={"translation_source": translation.source},
-                ).data,
+                "initialStringTranslations": [
+                    StringTranslationSerializer(
+                        string_translation,
+                        context={
+                            "translation_source": translation.source,
+                            "segment_id": segment_id,
+                        },
+                    ).data
+                    for string_translation in string_translations
+                    for segment_id in segment_ids[
+                        (
+                            string_translation.translation_of_id,
+                            string_translation.context_id,
+                        )
+                    ]
+                ],
                 "initialOverrides": SegmentOverrideSerializer(
                     segment_overrides,
                     many=True,
