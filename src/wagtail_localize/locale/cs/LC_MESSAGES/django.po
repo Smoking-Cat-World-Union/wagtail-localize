@@ -227,4 +227,13 @@ msgstr "Jen změna textu"
 
 #, python-brace-format
 msgid "'{object}' in {source_locale} has changed since the last translation sync."
-msgstr "'{object}' ({source_locale}) se od poslední synchronizace překladů změnil."
+msgstr "Zdroj '{object}' ({source_locale}) se od poslední synchronizace překladů změnil."
+
+#, python-brace-format
+msgid ""
+"The data model for '{model_name}' has been changed since the last "
+"translation sync. If any new fields have been added recently, these may not "
+"be visible until the next translation sync."
+msgstr ""
+"Datový model '{model_name}' se od poslední synchronizace překladů změnil. "
+"Nově přidaná pole se mohou zobrazit až po příští synchronizaci překladů."
