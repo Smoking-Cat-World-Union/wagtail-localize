@@ -133,3 +133,15 @@ msgstr "Všechny úseky jsou přeložené."
 
 msgid "Accept without edits"
 msgstr "Přijmout bez úprav"
+
+msgid "Document not found"
+msgstr "Dokument nebyl nalezen"
+
+msgid "Image not found"
+msgstr "Obrázek nebyl nalezen"
+
+msgid "Page not found"
+msgstr "Stránka nebyla nalezena"
+
+msgid "%s not found"
+msgstr "Nenalezeno: %s"

@@ -6,6 +6,10 @@ msgstr ""
 msgid "[DELETED]"
 msgstr ""
 
+#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:41
+msgid "%s not found"
+msgstr ""
+
 #: src/wagtail_localize/static_src/editor/components/TranslationEditor/segments.tsx:634
 msgid "Accept without edits"
 msgstr ""
@@ -49,19 +53,19 @@ msgstr ""
 msgid "Changed"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:87
+#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:88
 msgid "Choose a %s"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:67
+#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:61
 msgid "Choose a document"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:65
+#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:61
 msgid "Choose a page"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:79
+#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:75
 msgid "Choose an image"
 msgstr ""
 
@@ -71,6 +75,10 @@ msgstr ""
 
 #: src/wagtail_localize/static_src/editor/components/TranslationEditor/footer.tsx:51
 msgid "Delete"
+msgstr ""
+
+#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:29
+msgid "Document not found"
 msgstr ""
 
 #: src/wagtail_localize/static_src/editor/components/TranslationEditor/toolbox.tsx:91
@@ -87,40 +95,44 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:59
+#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:60
 msgid "Edit this %s"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:49
+#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:43
 msgid "Edit this document"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:61
+#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:57
 msgid "Edit this image"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:47
+#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:43
 msgid "Edit this page"
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:71
+#: src/wagtail_localize/static_src/common/components/SnippetChooser/index.tsx:72
 msgid "Fetching %s information..."
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:56
+#: src/wagtail_localize/static_src/common/components/DocumentChooser/index.tsx:50
 msgid "Fetching document information..."
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:68
+#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:64
 msgid "Fetching image information..."
 msgstr ""
 
-#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:54
+#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:50
 msgid "Fetching page information..."
 msgstr ""
 
-#: src/wagtail_localize/static_src/editor/components/TranslationEditor/hideTranslatedSwitch.tsx:107
+#: src/wagtail_localize/static_src/editor/components/TranslationEditor/hideTranslatedSwitch.tsx:108
 msgid "Hide translated"
+msgstr ""
+
+#: src/wagtail_localize/static_src/common/components/ImageChooser/index.tsx:34
+msgid "Image not found"
 msgstr ""
 
 #: src/wagtail_localize/static_src/editor/components/TranslationEditor/footer.tsx:67
@@ -129,6 +141,10 @@ msgstr ""
 
 #: src/wagtail_localize/static_src/editor/components/TranslationEditor/segments.tsx:1024
 msgid "Not translated"
+msgstr ""
+
+#: src/wagtail_localize/static_src/common/components/PageChooser/index.tsx:29
+msgid "Page not found"
 msgstr ""
 
 #: src/wagtail_localize/static_src/common/components/ActionMenu/index.tsx:135
