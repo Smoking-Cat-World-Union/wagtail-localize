@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The translation editor warns that the source changed only when a sync would actually change the translated content, instead of whenever the app got a newer migration. The warning carries a "Sync translated pages" button that returns to the editor, shown to users who may run the sync. The data model wording stays for the case where the source changed and the app's schema is newer too.
 - The translation editor's segment headings show the whole path of nested blocks, separated by arrows like the admin breadcrumbs, instead of only the first nested block's label. Segments inside a StreamBlock or StructBlock nested in another block now say which block they belong to.
 
 ### Fixed
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The translation editor shows a sentence repeated within one field as translated on every occurrence. Only the first occurrence used to show its translation, so the others looked untranslated even after saving.
 - The translation editor's page, image and document choosers no longer hang on "Fetching ... information" under Wagtail 8.1, which removed the internal admin API they queried. wagtail-localize now serves these lookups itself.
 - Fix missing chooser widgets in the translation editor for page, image, document and snippet choosers (and URL or email fields) inside a StructBlock, StreamBlock or ImageBlock nested in a ListBlock that is itself inside another ListBlock.
+- The "Sync translated pages" button in the page listing is hidden from users who may not edit the source page, as they got a permission error.
 
 ## [1.15] - 2026-11-23
 

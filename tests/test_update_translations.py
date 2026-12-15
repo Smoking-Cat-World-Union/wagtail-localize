@@ -129,6 +129,19 @@ class TestPageUpdateTranslationsListingButton(TestCase, WagtailTestUtils):
 
         self.assertNotContains(response, "Sync translated pages")
 
+    def test_hides_if_user_cant_edit_the_page(self):
+        make_user_translate_but_not_edit()
+        group = Group.objects.create(name="Page adders")
+        group.page_permissions.create(page=self.en_homepage, permission_type="add")
+        get_user_model().objects.get().groups.add(group)
+
+        response = self.client.get(
+            reverse("wagtailadmin_explore", args=[self.en_homepage.id])
+        )
+
+        self.assertContains(response, "Translate this page")
+        self.assertNotContains(response, "Sync translated pages")
+
 
 @override_settings(
     LANGUAGES=[

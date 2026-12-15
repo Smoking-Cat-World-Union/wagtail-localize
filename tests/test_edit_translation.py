@@ -3,6 +3,7 @@ import tempfile
 import uuid
 
 from unittest.mock import patch
+from urllib.parse import quote_plus
 
 import polib
 
@@ -1871,21 +1872,82 @@ class TestGetEditTranslationView(EditTranslationTestData, TestCase):
             ],
         )
 
-    def test_edit_page_from_outdated_translation_source(self):
+    def edit_url(self):
+        return reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])
+
+    def edit_page_messages(self):
+        response = self.client.get(self.edit_url())
+        return list(get_messages(response.wsgi_request))
+
+    def sync_url(self):
+        return (
+            reverse("wagtail_localize:update_translations", args=[self.page_source.id])
+            + "?next="
+            + quote_plus(self.edit_url())
+        )
+
+    def revoke_submit_translation_permission(self):
+        self.moderators_group.permissions.remove(
+            Permission.objects.get(codename="submit_translation")
+        )
+
+    def edit_source_page(self):
+        self.page.test_charfield = "Changed in the source"
+        self.page.save()
+
+    def test_no_sync_notice_when_the_source_is_unchanged(self):
+        self.assertEqual(self.edit_page_messages(), [])
+
+    def test_no_sync_notice_when_only_the_schema_version_differs(self):
         # note: we reset test app migrations on a regular basis, so
         # this sets a stub initial schema version.
         self.page_source.schema_version = "0001_initial_stub"
         self.page_source.save()
 
-        response = self.client.get(
-            reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])
-        )
+        self.assertEqual(self.edit_page_messages(), [])
 
-        self.assertContains(
-            response,
+    def test_content_notice_when_the_source_changed(self):
+        self.edit_source_page()
+
+        messages = self.edit_page_messages()
+
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0].level_tag, "warning")
+        self.assertIn(
+            "has changed since the last translation sync", messages[0].message
+        )
+        self.assertNotIn("data model", messages[0].message)
+
+    def test_schema_notice_when_the_source_changed_and_the_schema_is_old(self):
+        self.edit_source_page()
+        self.page_source.schema_version = "0001_initial_stub"
+        self.page_source.save()
+
+        messages = self.edit_page_messages()
+
+        self.assertEqual(len(messages), 1)
+        self.assertIn(
             "The data model for &#x27;Test page&#x27; has been changed since the last translation sync. "
             "If any new fields have been added recently, these may not be visible until the next translation sync.",
+            messages[0].message,
         )
+
+    def test_sync_notice_button_links_to_the_sync_page_and_back(self):
+        self.edit_source_page()
+
+        messages = self.edit_page_messages()
+
+        self.assertIn(f'href="{self.sync_url()}"', messages[0].message)
+        self.assertIn("Sync translated pages", messages[0].message)
+
+    def test_sync_notice_has_no_button_without_permission(self):
+        self.revoke_submit_translation_permission()
+        self.edit_source_page()
+
+        messages = self.edit_page_messages()
+
+        self.assertEqual(len(messages), 1)
+        self.assertNotIn("Sync translated pages", messages[0].message)
 
     def test_edit_snippet_translation(self):
         response = self.client.get(

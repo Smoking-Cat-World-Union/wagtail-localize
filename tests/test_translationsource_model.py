@@ -1234,3 +1234,89 @@ class TestCarryOverTranslationsOnRefresh(TestCase):
         self.assertIn('<a href="https://example.com/b">second</a>', rendered)
         self.assertNotIn("example.com/a", rendered)
         self.assertNotIn("example.com/c", rendered)
+
+
+class TestSyncWouldChange(TestCase):
+    def setUp(self):
+        self.page = create_test_page(
+            title="Test page",
+            slug="test-page",
+            test_charfield="This is some test content",
+            test_textfield="This is some more test content",
+        )
+        self.source, created = TranslationSource.get_or_create_from_instance(self.page)
+
+    def test_false_when_the_page_is_unchanged_since_the_last_sync(self):
+        self.assertFalse(self.source.sync_would_change())
+
+    def test_true_when_a_translatable_field_was_edited(self):
+        self.page.test_charfield = "Edited content"
+        self.page.save()
+
+        self.assertTrue(self.source.sync_would_change())
+
+    def test_false_when_only_the_schema_version_differs(self):
+        self.source.schema_version = "0001_initial_stub"
+        self.source.save()
+
+        self.assertTrue(self.source.schema_out_of_date())
+        self.assertFalse(self.source.sync_would_change())
+
+    def test_ignores_unpublished_draft_edits(self):
+        self.page.test_charfield = "Draft only"
+        self.page.save_revision()
+
+        self.assertFalse(self.source.sync_would_change())
+
+    def test_false_when_the_source_object_was_deleted(self):
+        self.page.delete()
+
+        self.assertFalse(self.source.sync_would_change())
+
+    def test_rich_text_with_repeated_paths(self):
+        self.page.test_richtextfield = "<p>First</p><p>Second</p><p>Second</p>"
+        self.page.save()
+        self.source.update_from_db()
+        self.assertFalse(self.source.sync_would_change())
+
+        self.page.test_richtextfield = "<p>First</p><p>Second</p><p>Third</p>"
+        self.page.save()
+        self.assertTrue(self.source.sync_would_change())
+
+    def test_a_repeated_paragraph_removed_is_a_change(self):
+        self.page.test_richtextfield = "<p>Same</p><p>Same</p>"
+        self.page.save()
+        self.source.update_from_db()
+
+        self.page.test_richtextfield = "<p>Same</p>"
+        self.page.save()
+
+        self.assertTrue(self.source.sync_would_change())
+
+    def test_changed_link_target_in_rich_text(self):
+        self.page.test_richtextfield = '<p><a href="https://a.example">Link</a></p>'
+        self.page.save()
+        self.source.update_from_db()
+        self.assertFalse(self.source.sync_would_change())
+
+        self.page.test_richtextfield = '<p><a href="https://b.example">Link</a></p>'
+        self.page.save()
+        self.assertTrue(self.source.sync_would_change())
+
+    def test_changed_overridable_field(self):
+        self.page.test_synchronized_emailfield = "other@example.com"
+        self.page.save()
+
+        self.assertTrue(self.source.sync_would_change())
+
+    def test_changed_related_object(self):
+        first = TestSnippet.objects.create(field="First")
+        second = TestSnippet.objects.create(field="Second")
+        self.page.test_snippet = first
+        self.page.save()
+        self.source.update_from_db()
+        self.assertFalse(self.source.sync_would_change())
+
+        self.page.test_snippet = second
+        self.page.save()
+        self.assertTrue(self.source.sync_would_change())

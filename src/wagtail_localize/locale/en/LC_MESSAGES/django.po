@@ -2,144 +2,150 @@
 msgid ""
 msgstr ""
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-14 21:00+0000\n"
+"POT-Creation-Date: 2026-12-15 01:49+0000\n"
 "Language: en\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "#-#-#-#-#  messages-js.pot  #-#-#-#-#\n"
 "#-#-#-#-#  messages-py.pot  #-#-#-#-#\n"
 
-#: components.py:30 templates/wagtail_localize/admin/_components.html:17
+#: wagtail_localize/components.py:30
+#: wagtail_localize/templates/wagtail_localize/admin/_components.html:17
 msgid "Disable"
 msgstr ""
 
-#: machine_translators/dummy.py:49
+#: wagtail_localize/machine_translators/dummy.py:49
 msgid "Dummy translator"
 msgstr ""
 
-#: modeladmin/helpers.py:77 modeladmin/helpers.py:79
-#: views/submit_translations.py:83 wagtail_hooks.py:228
+#: wagtail_localize/modeladmin/helpers.py:77
+#: wagtail_localize/modeladmin/helpers.py:79
+#: wagtail_localize/views/submit_translations.py:83
+#: wagtail_localize/wagtail_hooks.py:233
 msgid "Translate"
 msgstr ""
 
-#: modeladmin/helpers.py:91 modeladmin/helpers.py:94
+#: wagtail_localize/modeladmin/helpers.py:91
+#: wagtail_localize/modeladmin/helpers.py:94
 #, python-format
 msgid "Sync translated %(model_name)s"
 msgstr ""
 
-#: modeladmin/templates/wagtail_localize/modeladmin/translatable_edit.html:14
-#: wagtail_hooks.py:294 wagtail_hooks.py:381
+#: wagtail_localize/modeladmin/templates/wagtail_localize/modeladmin/translatable_edit.html:14
+#: wagtail_localize/wagtail_hooks.py:299 wagtail_localize/wagtail_hooks.py:386
 msgid "Start Synced translation"
 msgstr ""
 
-#: modeladmin/views.py:184 views/submit_translations.py:220
+#: wagtail_localize/modeladmin/views.py:184
+#: wagtail_localize/views/submit_translations.py:220
 #, python-brace-format
 msgid "Translate {model_name}"
 msgstr ""
 
-#: modeladmin/views.py:217 views/submit_translations.py:256
+#: wagtail_localize/modeladmin/views.py:217
+#: wagtail_localize/views/submit_translations.py:256
 #, python-brace-format
 msgid ""
 "The {model_name} '{object}' was successfully submitted for translation into "
 "{locales}"
 msgstr ""
 
-#: models.py:1319
+#: wagtail_localize/models.py:1404
 msgid "Up to date"
 msgstr ""
 
-#: models.py:1321 views/report.py:163
+#: wagtail_localize/models.py:1406 wagtail_localize/views/report.py:163
 msgid "Waiting for translations"
 msgstr ""
 
-#: models.py:1804
+#: wagtail_localize/models.py:1889
 msgid "Manual"
 msgstr ""
 
-#: models.py:1805
+#: wagtail_localize/models.py:1890
 msgid "Machine"
 msgstr ""
 
-#: models.py:1809
+#: wagtail_localize/models.py:1894
 msgid "Current"
 msgstr ""
 
-#: models.py:1810
+#: wagtail_localize/models.py:1895
 msgid "Source formatting changed"
 msgstr ""
 
-#: models.py:1811
+#: wagtail_localize/models.py:1896
 msgid "Source text changed"
 msgstr ""
 
-#: models.py:1949
+#: wagtail_localize/models.py:2034
 #, python-brace-format
 msgid "Translated with {tool_name} on {date}"
 msgstr ""
 
-#: models.py:1954
+#: wagtail_localize/models.py:2039
 #, python-brace-format
 msgid "Translated manually on {date}"
 msgstr ""
 
-#: models.py:1959
+#: wagtail_localize/models.py:2044
 #, python-brace-format
 msgid "Machine translated on {date}"
 msgstr ""
 
-#: models.py:1969
+#: wagtail_localize/models.py:2054
 msgid "Source formatting changed since this translation"
 msgstr ""
 
-#: models.py:1971
+#: wagtail_localize/models.py:2056
 msgid "Source text changed since this translation"
 msgstr ""
 
-#: models.py:2495
+#: wagtail_localize/models.py:2580
 msgid "This locale cannot be synced into itself."
 msgstr ""
 
-#: models.py:2500
+#: wagtail_localize/models.py:2585
 msgid "Synchronise content from another locale"
 msgstr ""
 
-#: models.py:2502
+#: wagtail_localize/models.py:2587
 msgid ""
 "Choose a locale to synchronise content from. Any existing and future content "
 "authored in the selected locale will be automatically copied to this one."
 msgstr ""
 
-#: strings.py:48
+#: wagtail_localize/strings.py:48
 #, python-brace-format
 msgid ""
 "<{}> tag is not allowed. Strings can only contain standard HTML inline tags "
 "(such as <b>, <a>)"
 msgstr ""
 
-#: strings.py:59
+#: wagtail_localize/strings.py:59
 msgid ""
 "Strings cannot have any HTML tags with attributes (except for 'id' in <a> "
 "tags)"
 msgstr ""
 
-#: strings.py:503
+#: wagtail_localize/strings.py:503
 #, python-brace-format
 msgid "Unrecognised id found in an <a> tag: {}"
 msgstr ""
 
-#: templates/wagtail_localize/admin/_components.html:16
+#: wagtail_localize/templates/wagtail_localize/admin/_components.html:16
 msgid "Enable"
 msgstr ""
 
-#: templates/wagtail_localize/admin/confirm_convert_to_alias.html:3
+#: wagtail_localize/templates/wagtail_localize/admin/confirm_convert_to_alias.html:3
 #, python-format
 msgid "Convert to alias %(title)s"
 msgstr ""
 
-#: templates/wagtail_localize/admin/confirm_convert_to_alias.html:6
+#: wagtail_localize/templates/wagtail_localize/admin/confirm_convert_to_alias.html:6
 msgid "Convert to alias"
 msgstr ""
 
-#: templates/wagtail_localize/admin/confirm_convert_to_alias.html:11
+#: wagtail_localize/templates/wagtail_localize/admin/confirm_convert_to_alias.html:11
 #, python-format
 msgid ""
 "Are you sure you want to convert this page into an alias? This will "
@@ -147,15 +153,15 @@ msgid ""
 "'%(source_page_title)s' (%(source_page_locale)s)"
 msgstr ""
 
-#: templates/wagtail_localize/admin/confirm_convert_to_alias.html:20
+#: wagtail_localize/templates/wagtail_localize/admin/confirm_convert_to_alias.html:20
 msgid "Yes, convert it"
 msgstr ""
 
-#: templates/wagtail_localize/admin/confirm_convert_to_alias.html:21
+#: wagtail_localize/templates/wagtail_localize/admin/confirm_convert_to_alias.html:21
 msgid "No, leave it as a page"
 msgstr ""
 
-#: templates/wagtail_localize/admin/edit_translatable_alias.html:8
+#: wagtail_localize/templates/wagtail_localize/admin/edit_translatable_alias.html:8
 #, python-format
 msgid ""
 "This page hasn't been translated yet. It is mirroring the <a "
@@ -163,106 +169,106 @@ msgid ""
 "page</a>."
 msgstr ""
 
-#: templates/wagtail_localize/admin/edit_translatable_alias.html:14
-#: wagtail_hooks.py:185
+#: wagtail_localize/templates/wagtail_localize/admin/edit_translatable_alias.html:14
+#: wagtail_localize/wagtail_hooks.py:185
 msgid "Translate this page"
 msgstr ""
 
-#: templates/wagtail_localize/admin/edit_translation.html:6
+#: wagtail_localize/templates/wagtail_localize/admin/edit_translation.html:6
 #, python-format
 msgid "Translation of %(instance)s into %(locale)s"
 msgstr ""
 
-#: templates/wagtail_localize/admin/edit_translation.html:34
-#: views/report.py:192 wagtail_hooks.py:414
+#: wagtail_localize/templates/wagtail_localize/admin/edit_translation.html:34
+#: wagtail_localize/views/report.py:192 wagtail_localize/wagtail_hooks.py:419
 msgid "Translations"
 msgstr ""
 
-#: templates/wagtail_localize/admin/includes/generic_header.html:6
+#: wagtail_localize/templates/wagtail_localize/admin/includes/generic_header.html:6
 #, python-format
 msgid "Editing %(object_type)s %(title)s"
 msgstr ""
 
-#: templates/wagtail_localize/admin/submit_translation.html:29
-#: templates/wagtail_localize/admin/update_translations.html:74
+#: wagtail_localize/templates/wagtail_localize/admin/submit_translation.html:29
+#: wagtail_localize/templates/wagtail_localize/admin/update_translations.html:74
 msgid "Submit"
 msgstr ""
 
-#: templates/wagtail_localize/admin/submit_translation.html:29
-#: templates/wagtail_localize/admin/update_translations.html:74
+#: wagtail_localize/templates/wagtail_localize/admin/submit_translation.html:29
+#: wagtail_localize/templates/wagtail_localize/admin/update_translations.html:74
 msgid "Go back"
 msgstr ""
 
-#: templates/wagtail_localize/admin/translations_report.html:10
-#: templates/wagtail_localize/admin/translations_report_results.html:9
-#: views/report.py:146
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report.html:10
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report_results.html:9
+#: wagtail_localize/views/report.py:146
 msgid "Content type"
 msgstr ""
 
-#: templates/wagtail_localize/admin/translations_report.html:13
-#: templates/wagtail_localize/admin/translations_report_results.html:12
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report.html:13
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report_results.html:12
 msgid "Source"
 msgstr ""
 
-#: templates/wagtail_localize/admin/translations_report.html:16
-#: templates/wagtail_localize/admin/translations_report_results.html:15
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report.html:16
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report_results.html:15
 msgid "Target"
 msgstr ""
 
-#: templates/wagtail_localize/admin/translations_report.html:19
-#: templates/wagtail_localize/admin/translations_report_results.html:18
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report.html:19
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report_results.html:18
 msgid "Status"
 msgstr ""
 
-#: templates/wagtail_localize/admin/translations_report.html:49
-#: templates/wagtail_localize/admin/translations_report_results.html:50
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report.html:49
+#: wagtail_localize/templates/wagtail_localize/admin/translations_report_results.html:50
 msgid "No translations found."
 msgstr ""
 
-#: templates/wagtail_localize/admin/update_translations.html:11
+#: wagtail_localize/templates/wagtail_localize/admin/update_translations.html:11
 msgid "Why would I sync my page?"
 msgstr ""
 
-#: templates/wagtail_localize/admin/update_translations.html:12
+#: wagtail_localize/templates/wagtail_localize/admin/update_translations.html:12
 msgid ""
 "Changes are not automatically applied between translated pages. Syncing will "
 "add new content for translation and remove deleted content."
 msgstr ""
 
-#: templates/wagtail_localize/admin/update_translations.html:15
+#: wagtail_localize/templates/wagtail_localize/admin/update_translations.html:15
 #, python-format
 msgid ""
 "The last sync date was %(last_sync_date)s. You are about to sync the "
 "following:"
 msgstr ""
 
-#: views/convert.py:93
+#: wagtail_localize/views/convert.py:93
 #, python-brace-format
 msgid "Page '{}' has been converted into an alias."
 msgstr ""
 
-#: views/edit_translation.py:185
+#: wagtail_localize/views/edit_translation.py:190
 msgid "Content"
 msgstr ""
 
-#: views/edit_translation.py:593
+#: wagtail_localize/views/edit_translation.py:598
 #, python-brace-format
 msgid ""
 "New validation errors were found when publishing '{object}' in {locale}. "
 "Please fix them or click publish again to ignore these translations for now."
 msgstr ""
 
-#: views/edit_translation.py:621
+#: wagtail_localize/views/edit_translation.py:626
 #, python-brace-format
 msgid "Published '{object}' in {locale} with missing translations - see below."
 msgstr ""
 
-#: views/edit_translation.py:631
+#: wagtail_localize/views/edit_translation.py:636
 #, python-brace-format
 msgid "Published '{object}' in {locale}."
 msgstr ""
 
-#: views/edit_translation.py:907
+#: wagtail_localize/views/edit_translation.py:918
 #, python-brace-format
 msgid ""
 "The data model for '{model_name}' has been changed since the last "
@@ -270,156 +276,164 @@ msgid ""
 "be visible until the next translation sync."
 msgstr ""
 
-#: views/edit_translation.py:1176
+#: wagtail_localize/views/edit_translation.py:923
+#, python-brace-format
+msgid ""
+"'{object}' in {source_locale} has changed since the last translation sync."
+msgstr ""
+
+#: wagtail_localize/views/edit_translation.py:941
+#: wagtail_localize/wagtail_hooks.py:204
+msgid "Sync translated pages"
+msgstr ""
+
+#: wagtail_localize/views/edit_translation.py:1220
 msgid "Translation has been stopped."
 msgstr ""
 
-#: views/edit_translation.py:1187
+#: wagtail_localize/views/edit_translation.py:1231
 msgid "Translation has been restarted."
 msgstr ""
 
-#: views/edit_translation.py:1363
+#: wagtail_localize/views/edit_translation.py:1407
 msgid "Please upload a valid PO file."
 msgstr ""
 
-#: views/edit_translation.py:1372
+#: wagtail_localize/views/edit_translation.py:1416
 msgid "Cannot import PO file that was created for a different translation."
 msgstr ""
 
-#: views/edit_translation.py:1379
+#: wagtail_localize/views/edit_translation.py:1423
 msgid "Successfully imported translations from PO File."
 msgstr ""
 
-#: views/edit_translation.py:1477
+#: wagtail_localize/views/edit_translation.py:1521
 #, python-brace-format
 msgid "Successfully translated with {}."
 msgstr ""
 
-#: views/edit_translation.py:1483
+#: wagtail_localize/views/edit_translation.py:1527
 msgid "There isn't anything left to translate."
 msgstr ""
 
-#: views/report.py:148
+#: wagtail_localize/views/report.py:148
 msgid "Source title"
 msgstr ""
 
-#: views/report.py:153 views/report.py:159 views/report.py:171
+#: wagtail_localize/views/report.py:153 wagtail_localize/views/report.py:159
+#: wagtail_localize/views/report.py:171
 msgid "All"
 msgstr ""
 
-#: views/report.py:166
+#: wagtail_localize/views/report.py:166
 msgid "Outdated translation"
 msgstr ""
 
-#: views/report.py:168
+#: wagtail_localize/views/report.py:168
 msgid "Any change"
 msgstr ""
 
-#: views/report.py:169
+#: wagtail_localize/views/report.py:169
 msgid "Text change only"
 msgstr ""
 
-#: views/submit_translations.py:34
+#: wagtail_localize/views/submit_translations.py:34
 msgid "Select all"
 msgstr ""
 
-#: views/submit_translations.py:36
+#: wagtail_localize/views/submit_translations.py:36
 msgid "Locales"
 msgstr ""
 
-#: views/submit_translations.py:41
+#: wagtail_localize/views/submit_translations.py:41
 msgid "All child pages will be created."
 msgstr ""
 
-#: views/submit_translations.py:55
+#: wagtail_localize/views/submit_translations.py:55
 #, python-brace-format
 msgid "Include subtree ({} page)"
 msgid_plural "Include subtree ({} pages)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: views/submit_translations.py:165
+#: wagtail_localize/views/submit_translations.py:165
 #, python-brace-format
 msgid "{} locales"
 msgstr ""
 
-#: views/submit_translations.py:187
+#: wagtail_localize/views/submit_translations.py:187
 msgid "Translate page"
 msgstr ""
 
-#: views/submit_translations.py:214
+#: wagtail_localize/views/submit_translations.py:214
 #, python-brace-format
 msgid ""
 "The page '{page_title}' was successfully submitted for translation into "
 "{locales}"
 msgstr ""
 
-#: views/update_translations.py:39
+#: wagtail_localize/views/update_translations.py:39
 msgid "Publish immediately"
 msgstr ""
 
-#: views/update_translations.py:50
+#: wagtail_localize/views/update_translations.py:50
 msgid ""
 "Apply the updates and publish immediately. The changes will use the original "
 "language until translated unless you also select \"Use machine translation\"."
 msgstr ""
 
-#: views/update_translations.py:55
+#: wagtail_localize/views/update_translations.py:55
 msgid "Use machine translation"
 msgstr ""
 
-#: views/update_translations.py:57
+#: wagtail_localize/views/update_translations.py:57
 msgid "Apply machine translations to the incoming changes."
 msgstr ""
 
-#: views/update_translations.py:63
+#: wagtail_localize/views/update_translations.py:63
 msgid ""
 "Apply the updates and publish immediately. The changes will use the original "
 "language until translated."
 msgstr ""
 
-#: views/update_translations.py:70
+#: wagtail_localize/views/update_translations.py:70
 msgid "Update existing translations"
 msgstr ""
 
-#: views/update_translations.py:90
+#: wagtail_localize/views/update_translations.py:90
 #, python-brace-format
 msgid "Successfully updated translations for '{object}'"
 msgstr ""
 
-#: wagtail_hooks.py:199
-msgid "Sync translated pages"
-msgstr ""
-
-#: wagtail_hooks.py:231
+#: wagtail_localize/wagtail_hooks.py:236
 #, python-format
 msgid "Translate '%(title)s'"
 msgstr ""
 
-#: wagtail_hooks.py:245
+#: wagtail_localize/wagtail_hooks.py:250
 msgid "Sync translated snippets"
 msgstr ""
 
-#: wagtail_hooks.py:248
+#: wagtail_localize/wagtail_hooks.py:253
 #, python-format
 msgid "Sync translations of '%(title)s'"
 msgstr ""
 
-#: wagtail_hooks.py:317
+#: wagtail_localize/wagtail_hooks.py:322
 msgid "Convert to alias page"
 msgstr ""
 
-#: wagtail_hooks.py:425
+#: wagtail_localize/wagtail_hooks.py:430
 msgid "Convert page to alias"
 msgstr ""
 
-#: wagtail_hooks.py:430
+#: wagtail_localize/wagtail_hooks.py:435
 #, python-format
 msgid ""
 "Converted page '%(title)s' to an alias of the translation source page "
 "'%(source_title)s'"
 msgstr ""
 
-#: wagtail_hooks.py:436
+#: wagtail_localize/wagtail_hooks.py:441
 msgid "Converted page to an alias of the translation source page"
 msgstr ""

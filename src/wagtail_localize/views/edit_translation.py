@@ -4,6 +4,7 @@ import os
 import tempfile
 
 from collections import defaultdict
+from urllib.parse import urlencode
 
 import polib
 
@@ -909,15 +910,37 @@ def edit_translation(request, translation: Translation, instance):
     # segments have a unique value for model field ordering)
     segments.sort(key=lambda segment: (segment["location"]["order"], segment["order"]))
 
-    # Display a warning to the user if the schema of the source model has been updated since the source was last updated
-    if translation.source.schema_out_of_date():
-        messages.warning(
-            request,
-            _(
+    # Tell the user when a translation sync would change the translated content,
+    # and offer the sync to those who may run it.
+    if translation.source.sync_would_change():
+        if translation.source.schema_out_of_date():
+            notice = _(
                 "The data model for '{model_name}' has been changed since the last translation sync. "
                 "If any new fields have been added recently, these may not be visible until the next translation sync."
-            ).format(model_name=capfirst(source_instance._meta.verbose_name)),
-        )
+            ).format(model_name=capfirst(source_instance._meta.verbose_name))
+        else:
+            notice = _(
+                "'{object}' in {source_locale} has changed since the last translation sync."
+            ).format(
+                object=capfirst(source_instance._meta.verbose_name),
+                source_locale=translation.source.locale.get_display_name(),
+            )
+
+        buttons = []
+        if request.user.has_perms(
+            ["wagtail_localize.submit_translation"]
+        ) and user_can_edit_instance(request.user, source_instance):
+            sync_url = (
+                reverse(
+                    "wagtail_localize:update_translations",
+                    args=[translation.source.id],
+                )
+                + "?"
+                + urlencode({"next": request.get_full_path()})
+            )
+            buttons.append(messages.button(sync_url, _("Sync translated pages")))
+
+        messages.warning(request, notice, buttons=buttons)
 
     if isinstance(instance, Page):
         try:

@@ -189,8 +189,13 @@ def page_listing_more_buttons(page: Page, user, view_name=None, next_url=None):
             )
 
         # If the page is the source for translations, show "Sync translated pages" button
+        # to users who may run the sync (see UpdateTranslationsView.dispatch)
         source = TranslationSource.objects.get_for_instance_or_none(page)
-        if source is not None and source.translations.filter(enabled=True).exists():
+        if (
+            source is not None
+            and page.permissions_for_user(user).can_edit()
+            and source.translations.filter(enabled=True).exists()
+        ):
             url = reverse("wagtail_localize:update_translations", args=[source.id])
             if next_url is not None:
                 url += "?" + urlencode({"next": next_url})

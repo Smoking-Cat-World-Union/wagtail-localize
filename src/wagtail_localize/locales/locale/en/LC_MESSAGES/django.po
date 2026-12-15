@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-08-19 12:46+0000\n"
+"POT-Creation-Date: 2026-12-15 01:48+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,88 +17,90 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: locales/apps.py:8
+#: wagtail_localize/locales/apps.py:8
 msgid "Wagtail locales (Wagtail Localize version)"
 msgstr ""
 
-#: locales/forms.py:10 locales/templates/wagtaillocales/index.html:13
-#: locales/templates/wagtaillocales/index.html:17
+#: wagtail_localize/locales/forms.py:10
+#: wagtail_localize/locales/templates/wagtaillocales/index.html:13
+#: wagtail_localize/locales/templates/wagtaillocales/index.html:17
 msgid "Language"
 msgstr ""
 
-#: locales/forms.py:30
+#: wagtail_localize/locales/forms.py:30
 msgid "Select a new language"
 msgstr ""
 
-#: locales/templates/wagtaillocales/confirm_delete.html:10
+#: wagtail_localize/locales/templates/wagtaillocales/confirm_delete.html:10
 msgid "Yes, delete"
 msgstr ""
 
-#: locales/templates/wagtaillocales/confirm_delete.html:11
-#: locales/templates/wagtaillocales/confirm_delete.html:16
+#: wagtail_localize/locales/templates/wagtaillocales/confirm_delete.html:11
+#: wagtail_localize/locales/templates/wagtaillocales/confirm_delete.html:16
 msgid "Back"
 msgstr ""
 
-#: locales/templates/wagtaillocales/create.html:7
-#: locales/templates/wagtaillocales/edit.html:42
+#: wagtail_localize/locales/templates/wagtaillocales/create.html:7
+#: wagtail_localize/locales/templates/wagtaillocales/edit.html:42
 msgid "Save"
 msgstr ""
 
-#: locales/templates/wagtaillocales/edit.html:12
+#: wagtail_localize/locales/templates/wagtaillocales/edit.html:12
 msgid ""
 "This locale's current language code is not supported. Please choose a new "
 "language or delete this locale."
 msgstr ""
 
-#: locales/templates/wagtaillocales/index.html:21
+#: wagtail_localize/locales/templates/wagtaillocales/index.html:21
 msgid "Usage"
 msgstr ""
 
-#: locales/templates/wagtaillocales/index.html:31
+#: wagtail_localize/locales/templates/wagtaillocales/index.html:31
 msgid "This locale's language code is not supported"
 msgstr ""
 
-#: locales/views.py:77 locales/wagtail_hooks.py:26
+#: wagtail_localize/locales/views.py:77
+#: wagtail_localize/locales/wagtail_hooks.py:26
 msgid "Locales"
 msgstr ""
 
-#: locales/views.py:78
+#: wagtail_localize/locales/views.py:78
 msgid "Add a locale"
 msgstr ""
 
-#: locales/views.py:93
+#: wagtail_localize/locales/views.py:93
 msgid "Add locale"
 msgstr ""
 
-#: locales/views.py:99
+#: wagtail_localize/locales/views.py:99
 #, python-brace-format
 msgid "Locale '{0}' created."
 msgstr ""
 
-#: locales/views.py:132
+#: wagtail_localize/locales/views.py:132
 msgid "The locale could not be saved due to errors."
 msgstr ""
 
-#: locales/views.py:133 locales/views.py:179
+#: wagtail_localize/locales/views.py:133 wagtail_localize/locales/views.py:179
 msgid "Delete locale"
 msgstr ""
 
-#: locales/views.py:141
+#: wagtail_localize/locales/views.py:141
 #, python-brace-format
 msgid "Locale '{0}' updated."
 msgstr ""
 
-#: locales/views.py:177
+#: wagtail_localize/locales/views.py:177
 msgid ""
 "This locale cannot be deleted because there are pages and/or other objects "
 "using it."
 msgstr ""
 
-#: locales/views.py:180
+#: wagtail_localize/locales/views.py:180
 msgid "Are you sure you want to delete this locale?"
 msgstr ""
 
-#: locales/views.py:186
+#: wagtail_localize/locales/views.py:186
 #, python-brace-format
 msgid "Locale '{0}' deleted."
 msgstr ""

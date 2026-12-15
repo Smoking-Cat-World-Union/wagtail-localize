@@ -1,7 +1,7 @@
 import json
 import uuid
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import polib
 
@@ -1058,6 +1058,87 @@ class TranslationSource(models.Model):
 
         return translation
 
+    def sync_would_change(self):
+        """
+        Returns True if syncing this source from the database would change its
+        segments, that is, if the source object was edited in a translatable
+        way since the last sync.
+
+        Compares the segments extracted from the source object as it is stored
+        in the database (what `update_from_db` reads) with the segments stored
+        for this source. Paths repeat (one rich text block yields several
+        paragraphs under the same path), so the segments are compared as
+        multisets.
+
+        Returns False if the source object has been deleted.
+        """
+        try:
+            instance = self.get_source_instance()
+        except models.ObjectDoesNotExist:
+            return False
+
+        current = Counter(
+            self._comparable_segment_value(segment)
+            for segment in extract_segments(instance)
+        )
+        return current != self._stored_segment_keys()
+
+    @staticmethod
+    def _comparable_segment_value(segment):
+        """
+        Key for a freshly extracted segment, equal to the key `_stored_segment_keys`
+        builds for the same segment once it was stored by `refresh_segments`.
+        """
+        if isinstance(segment, TemplateSegmentValue):
+            return ("template", segment.path, segment.format, segment.template)
+
+        if isinstance(segment, RelatedObjectSegmentValue):
+            return (
+                "related_object",
+                segment.path,
+                segment.content_type.pk,
+                str(segment.translation_key),
+            )
+
+        if isinstance(segment, OverridableSegmentValue):
+            return ("overridable", segment.path, _canonical_json(segment.data))
+
+        return (
+            "string",
+            segment.path,
+            segment.string.data,
+            json.dumps(segment.attrs, cls=DjangoJSONEncoder),
+        )
+
+    def _stored_segment_keys(self):
+        keys = Counter()
+
+        for path, data, attrs in self.stringsegment_set.values_list(
+            "context__path", "string__data", "attrs"
+        ):
+            keys[("string", path, data, attrs)] += 1
+
+        for path, template_format, template in self.templatesegment_set.values_list(
+            "context__path", "template__template_format", "template__template"
+        ):
+            keys[("template", path, template_format, template)] += 1
+
+        for (
+            path,
+            content_type_id,
+            translation_key,
+        ) in self.relatedobjectsegment_set.values_list(
+            "context__path", "object__content_type_id", "object__translation_key"
+        ):
+            keys[("related_object", path, content_type_id, str(translation_key))] += 1
+
+        for path, data_json in self.overridablesegment_set.values_list(
+            "context__path", "data_json"
+        ):
+            keys[("overridable", path, _canonical_json(json.loads(data_json)))] += 1
+
+        return keys
+
     def schema_out_of_date(self):
         """
         Returns True if the app that contains the model this source was generated from
@@ -1197,6 +1278,10 @@ class StringNotUsedInContext(POImportWarning):
 
     def __repr__(self):
         return f"<StringNotUsedInContext {self.index} '{self.string}' '{self.context}'>"
+
+
+def _canonical_json(data):
+    return json.dumps(data, cls=DjangoJSONEncoder, sort_keys=True)
 
 
 class Translation(models.Model):
