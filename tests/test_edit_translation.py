@@ -50,6 +50,7 @@ from wagtail_localize.models import (
     OverridableSegment,
     SegmentOverride,
     String,
+    StringSegment,
     StringTranslation,
     Translation,
     TranslationContext,
@@ -58,8 +59,10 @@ from wagtail_localize.models import (
 )
 from wagtail_localize.strings import StringValue
 from wagtail_localize.views.edit_translation import (
+    FieldHasNoEditPanelError,
     edit_override,
     edit_string_translation,
+    get_segment_location_info,
 )
 
 from .utils import assert_permission_denied
@@ -2817,6 +2820,7 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                 "string_id": string.id,
                 "segment_id": string_segment.id,
                 "data": "Un champ de caractères",
+                "translation_type": "manual",
                 "error": None,
                 "comment": "Translated manually on 21 August 2020",
                 "last_translated_by": {
@@ -2868,6 +2872,7 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                 "string_id": string.id,
                 "segment_id": string_segment.id,
                 "data": "Un champ de caractères",
+                "translation_type": "manual",
                 "error": None,
                 "comment": "Translated manually on 21 August 2020",
                 "last_translated_by": {
@@ -2951,6 +2956,7 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                 "string_id": string.id,
                 "segment_id": string_segment.id,
                 "data": "Un champ de caractères <script>Some nasty JS</script>",
+                "translation_type": "manual",
                 "error": "<script> tag is not allowed. Strings can only contain standard HTML inline tags (such as <b>, <a>)",
                 "comment": "Translated manually on 21 August 2020",
                 "last_translated_by": {
@@ -3003,6 +3009,7 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                 "string_id": string.id,
                 "segment_id": string_segment.id,
                 "data": 'Tiens, <a id="a42">un nouveau lien</a>',
+                "translation_type": "manual",
                 "error": "Unrecognised id found in an <a> tag: a42",
                 "comment": "Translated manually on 21 August 2020",
                 "last_translated_by": {
@@ -3053,6 +3060,7 @@ class TestEditStringTranslationAPIView(EditTranslationTestData, APITestCase):
                 "string_id": string.id,
                 "segment_id": string_segment.id,
                 "data": "Not translated!",
+                "translation_type": "machine",
                 "error": None,
                 "comment": "Machine translated on 21 August 2020",
                 "last_translated_by": None,
@@ -4344,6 +4352,39 @@ class TestMachineTranslateView(EditTranslationTestData, TestCase):
         )
         self.assertEqual(translation.tool_name, "")
 
+    def test_machine_translate_skips_a_kept_original(self):
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="A char field"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="A char field",
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+        response = self.client.post(
+            reverse(
+                "wagtail_localize:machine_translate", args=[self.page_translation.id]
+            ),
+            {
+                "next": reverse("wagtailadmin_pages:edit", args=[self.fr_page.id]),
+            },
+        )
+
+        self.assertRedirects(
+            response, reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])
+        )
+
+        translation = StringTranslation.objects.get(
+            translation_of__data="A char field",
+            context__path="test_charfield",
+            locale=self.fr_locale,
+        )
+        self.assertEqual(translation.data, "A char field")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        )
+        self.assertEqual(translation.tool_name, "")
+
     def test_cant_machine_translate_without_page_perms(self):
         self.moderators_group.page_permissions.all().delete()
 
@@ -4437,3 +4478,331 @@ class TestEditAlias(WagtailTestUtils, TestCase):
             response, "wagtail_localize/admin/edit_translatable_alias.html"
         )
         self.assertTemplateUsed(response, "wagtailadmin/pages/edit_alias.html")
+
+
+class TestKeepOriginalStringTranslation(EditTranslationTestData, APITestCase):
+    def string_url(self, string_segment):
+        return reverse(
+            "wagtail_localize:edit_string_translation",
+            args=[self.page_translation.id, string_segment.id],
+        )
+
+    def test_keep_original_stores_the_source_text_as_the_translation(self):
+        string_segment = String.objects.get(data="A char field").segments.get()
+
+        response = self.client.put(
+            self.string_url(string_segment), {"keep_original": "true"}
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["translation_type"], "original")
+        self.assertTrue(
+            response.json()["comment"].startswith(
+                "Marked as not needing a translation on "
+            )
+        )
+        translation = StringTranslation.objects.get()
+        self.assertEqual(translation.data, "A char field")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        )
+        self.assertEqual(translation.tool_name, "")
+        self.assertEqual(translation.last_translated_by, self.user)
+        self.assertEqual(translation.outdated_kind, "")
+
+    def test_undo_removes_the_kept_original(self):
+        string_segment = String.objects.get(data="A char field").segments.get()
+        self.client.put(self.string_url(string_segment), {"keep_original": "true"})
+
+        response = self.client.delete(self.string_url(string_segment))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(StringTranslation.objects.exists())
+
+    def test_editing_a_kept_original_makes_it_a_manual_translation(self):
+        string_segment = String.objects.get(data="A char field").segments.get()
+        self.client.put(self.string_url(string_segment), {"keep_original": "true"})
+
+        response = self.client.put(
+            self.string_url(string_segment),
+            {"value": "Un champ de caractères"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        translation = StringTranslation.objects.get()
+        self.assertEqual(translation.data, "Un champ de caractères")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_MANUAL
+        )
+        self.assertEqual(translation.last_translated_by, self.user)
+
+
+class TestKeepOriginalRemaining(EditTranslationTestData, TestCase):
+    def post_keep_remaining(self, translation=None):
+        return self.client.post(
+            reverse(
+                "wagtail_localize:keep_original_remaining",
+                args=[(translation or self.page_translation).id],
+            ),
+            {"next": reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])},
+        )
+
+    def test_keeps_only_the_strings_without_a_row(self):
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="A char field"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="Un champ de caractères",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+            outdated_kind=StringTranslation.OUTDATED_TEXT,
+        )
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data="A text field"),
+            context=TranslationContext.objects.get(path="test_textfield"),
+            locale=self.fr_locale,
+            data="Erreur",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+            has_error=True,
+        )
+        response = self.post_keep_remaining()
+
+        self.assertRedirects(
+            response, reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])
+        )
+        char_translation = StringTranslation.objects.get(
+            context__path="test_charfield", locale=self.fr_locale
+        )
+        self.assertEqual(char_translation.data, "Un champ de caractères")
+        self.assertEqual(
+            char_translation.translation_type,
+            StringTranslation.TRANSLATION_TYPE_MANUAL,
+        )
+        text_translation = StringTranslation.objects.get(
+            context__path="test_textfield", locale=self.fr_locale
+        )
+        self.assertEqual(text_translation.data, "Erreur")
+        self.assertTrue(text_translation.has_error)
+        self.assertEqual(
+            char_translation.outdated_kind, StringTranslation.OUTDATED_TEXT
+        )
+
+        kept = StringTranslation.objects.filter(
+            locale=self.fr_locale,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+        missing_pairs = {
+            (segment.string_id, segment.context_id)
+            for segment in self.page_source.stringsegment_set.exclude(
+                context__path__in=["test_charfield", "test_textfield"]
+            )
+        }
+        self.assertEqual(
+            {(row.translation_of_id, row.context_id) for row in kept}, missing_pairs
+        )
+        for row in kept:
+            self.assertEqual(row.data, row.translation_of.data)
+            self.assertEqual(row.outdated_kind, "")
+
+    def test_repeated_sentence_in_one_field_gets_one_row(self):
+        page = self.home_page.add_child(
+            instance=TestPage(
+                title="Repeated",
+                slug="repeated",
+                test_richtextfield="<p>Same sentence.</p><p>Same sentence.</p>",
+            )
+        )
+        source, created = TranslationSource.get_or_create_from_instance(page)
+        translation = Translation.objects.create(
+            source=source, target_locale=self.fr_locale
+        )
+        translation.save_target()
+        self.assertEqual(
+            source.stringsegment_set.filter(string__data="Same sentence.").count(), 2
+        )
+
+        response = self.post_keep_remaining(translation)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            StringTranslation.objects.filter(
+                translation_of__data="Same sentence.", locale=self.fr_locale
+            ).count(),
+            1,
+        )
+
+    def test_success_message_when_strings_were_kept(self):
+        response = self.post_keep_remaining()
+
+        messages = list(get_messages(response.wsgi_request))
+        self.assertEqual(messages[0].level_tag, "success")
+        self.assertIn("Remaining strings are marked", messages[0].message)
+
+    def test_warns_and_changes_nothing_when_nothing_is_left(self):
+        self.post_keep_remaining()
+        rows_before = list(StringTranslation.objects.values_list("id", "data"))
+
+        response = self.post_keep_remaining()
+
+        messages = list(get_messages(response.wsgi_request))
+        self.assertEqual(messages[-1].level_tag, "warning")
+        self.assertIn("left to translate", messages[-1].message)
+        self.assertEqual(
+            list(StringTranslation.objects.values_list("id", "data")), rows_before
+        )
+
+    def test_get_is_refused(self):
+        response = self.client.get(
+            reverse(
+                "wagtail_localize:keep_original_remaining",
+                args=[self.page_translation.id],
+            )
+        )
+
+        self.assertEqual(response.status_code, 405)
+        self.assertFalse(StringTranslation.objects.exists())
+
+    def test_unknown_translation_is_not_found(self):
+        response = self.client.post(
+            reverse("wagtail_localize:keep_original_remaining", args=[999999]),
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_cant_keep_remaining_without_page_perms(self):
+        self.moderators_group.page_permissions.all().delete()
+
+        response = self.post_keep_remaining()
+
+        assert_permission_denied(self, response)
+        self.assertFalse(StringTranslation.objects.exists())
+
+
+class TestKeptOriginalPORoundTrip(EditTranslationTestData, TestCase):
+    def keep_char_field(self):
+        return StringTranslation.objects.create(
+            translation_of=String.objects.get(data="A char field"),
+            context=TranslationContext.objects.get(path="test_charfield"),
+            locale=self.fr_locale,
+            data="A char field",
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+    def test_kept_original_keeps_its_mark_when_the_po_file_is_uploaded_again(self):
+        self.keep_char_field()
+        # Through the text form, as the file a translator downloads and uploads
+        po = polib.pofile(str(self.page_translation.export_po()))
+
+        self.page_translation.import_po(po, user=self.user)
+
+        translation = StringTranslation.objects.get()
+        self.assertEqual(translation.data, "A char field")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        )
+
+    def test_edited_po_entry_turns_the_kept_original_into_a_manual_translation(self):
+        self.keep_char_field()
+        po = self.page_translation.export_po()
+        po.find("A char field", msgctxt="test_charfield").msgstr = "Un champ"
+
+        self.page_translation.import_po(po, user=self.user)
+
+        translation = StringTranslation.objects.get()
+        self.assertEqual(translation.data, "Un champ")
+        self.assertEqual(
+            translation.translation_type, StringTranslation.TRANSLATION_TYPE_MANUAL
+        )
+
+
+class TestStringsWithoutAnEditPanel(EditTranslationTestData, TestCase):
+    def get_flags(self):
+        # As if the char field had no panel on this page
+        def location(source_instance, tab_helper, content_path, *args, **kwargs):
+            if content_path == "test_charfield":
+                raise FieldHasNoEditPanelError
+            return get_segment_location_info(
+                source_instance, tab_helper, content_path, *args, **kwargs
+            )
+
+        with patch(
+            "wagtail_localize.views.edit_translation.get_segment_location_info",
+            side_effect=location,
+        ):
+            response = self.client.get(
+                reverse("wagtailadmin_pages:edit", args=[self.fr_page.id])
+            )
+        props = json.loads(response.context["props"])
+        self.assertNotIn(
+            "test_charfield", [segment["contentPath"] for segment in props["segments"]]
+        )
+        return props["panellessStrings"]
+
+    def test_editor_is_told_about_untranslated_and_outdated_ones(self):
+        self.assertEqual(
+            self.get_flags(), {"hasUntranslated": True, "hasOutdatedText": False}
+        )
+
+        segment = String.objects.get(data="A char field").segments.get()
+        row = StringTranslation.objects.create(
+            translation_of=segment.string,
+            context=segment.context,
+            locale=self.fr_locale,
+            data="Un champ",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+        )
+        self.assertEqual(
+            self.get_flags(), {"hasUntranslated": False, "hasOutdatedText": False}
+        )
+
+        row.outdated_kind = StringTranslation.OUTDATED_TEXT
+        row.save()
+        self.assertEqual(
+            self.get_flags(), {"hasUntranslated": False, "hasOutdatedText": True}
+        )
+
+
+class TestTranslatedTitleDraftTitle(EditTranslationTestData, TestCase):
+    def test_draft_title_follows_a_kept_title_whose_spacing_changed(self):
+        context = TranslationContext.objects.create(
+            object_id=self.page.translation_key, path="title"
+        )
+        old = String.from_value(self.page.locale, StringValue("Rock Club"))
+        new = String.from_value(self.page.locale, StringValue("Rock\u00a0Club"))
+        StringTranslation.objects.create(
+            translation_of=old,
+            locale=self.fr_locale,
+            context=context,
+            data=old.data,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+        StringSegment.objects.create(
+            source=self.page_source, context=context, string=new, order=0
+        )
+
+        self.page_source.carry_over_translations(
+            stale_attrs={(context.id, old.id): {}},
+            previous_strings=[(context.id, old.data)],
+        )
+
+        self.fr_page.refresh_from_db()
+        self.assertEqual(self.fr_page.draft_title, "Rock\u00a0Club")
+        self.assertEqual(StringTranslation.objects.get().translation_of, new)
+
+    def test_draft_title_is_the_plain_text_of_the_translated_title(self):
+        # The page title is not extracted as a string in this test setup, so it is made here.
+        # The translation is escaped HTML, the draft title is what a reader sees
+        title = String.objects.create(locale=self.page_source.locale, data="The title")
+        context = TranslationContext.objects.create(
+            object=self.page_source.object, path="title"
+        )
+        StringTranslation.objects.create(
+            translation_of=title,
+            context=context,
+            locale=self.fr_locale,
+            data="Rock &amp; Roll",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+        )
+
+        self.fr_page.refresh_from_db()
+        self.assertEqual(self.fr_page.draft_title, "Rock & Roll")

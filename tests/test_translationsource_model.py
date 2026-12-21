@@ -1599,3 +1599,287 @@ class TestCarryOverAcrossBlocks(TestCase):
         self.source.update_from_db()
 
         self.assertFalse(self.source.source_published_since_sync())
+
+
+class TestKeptOriginalOnSourceChange(TestCase):
+    """
+    A string kept in the source language follows its text only through the exact tiers:
+    spacing, formatting and a move. Reworded text is left for a translator.
+    """
+
+    LONG_OLD = (
+        "Prvni odstavec popisuje dnesni vylet do hor kolem Prahy a pripomina vsem "
+        "hracum, aby si s sebou vzali svacinu a dobrou naladu na celou cestu"
+    )
+    LONG_NEW = LONG_OLD.replace("dnesni", "zitrejsi")
+    LONG_RESPACED = LONG_OLD.replace(" do ", " do\u00a0")
+    LONG_BOLD = LONG_OLD.replace("vylet", "<b>vylet</b>")
+
+    def setUp(self):
+        self.fr_locale = Locale.objects.create(language_code="fr")
+        self.page = create_test_page(title="Test page", slug="test-page")
+        self.source, created = TranslationSource.get_or_create_from_instance(self.page)
+        Translation.objects.create(source=self.source, target_locale=self.fr_locale)
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+        self.keep_original("a", self.LONG_OLD)
+
+    def set_blocks(self, blocks):
+        """Replaces the StreamField with rich text blocks given as (block id, html)."""
+        self.page.test_streamfield = StreamValue(
+            TestPage.test_streamfield.field.stream_block,
+            [
+                {"id": block_id, "type": "test_richtextblock", "value": html}
+                for block_id, html in blocks
+            ],
+            is_lazy=True,
+        )
+        self.page.save_revision().publish()
+        self.source.update_from_db()
+
+    def keep_original(self, block_id, source_data):
+        return StringTranslation.objects.create(
+            translation_of=String.objects.get(data=source_data),
+            context=TranslationContext.objects.get(
+                object_id=self.page.translation_key,
+                path=f"test_streamfield.{block_id}",
+            ),
+            locale=self.fr_locale,
+            data=source_data,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+    def carried_into(self, block_id, source_data):
+        """The row of the new source text."""
+        return StringTranslation.objects.get(
+            context__path=f"test_streamfield.{block_id}",
+            translation_of__data=source_data,
+            locale=self.fr_locale,
+        )
+
+    def test_spacing_change_keeps_the_mark_with_the_new_text(self):
+        new_source = self.LONG_RESPACED
+        self.set_blocks([("a", f"<p>{new_source}</p>")])
+
+        carried = self.carried_into("a", new_source)
+        self.assertEqual(carried.data, new_source)
+        self.assertEqual(
+            carried.translation_type, StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        )
+        self.assertEqual(carried.outdated_kind, "")
+        self.assertIsNone(carried.outdated_from)
+
+    def test_formatting_change_keeps_the_mark_with_the_new_text(self):
+        bold_text = self.LONG_OLD.replace("dnesni vylet", "dnesni <b>vylet</b>")
+        self.set_blocks([("a", f"<p>{bold_text}</p>")])
+
+        carried = self.carried_into("a", bold_text)
+        self.assertEqual(carried.data, bold_text)
+        self.assertEqual(
+            carried.translation_type, StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        )
+        self.assertEqual(carried.outdated_kind, "")
+        self.assertIsNone(carried.outdated_from)
+
+    def test_text_moved_unchanged_keeps_the_mark_in_its_new_block(self):
+        self.set_blocks([("b", f"<p>{self.LONG_OLD}</p>")])
+
+        carried = self.carried_into("b", self.LONG_OLD)
+        self.assertEqual(carried.data, self.LONG_OLD)
+        self.assertEqual(
+            carried.translation_type, StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        )
+        self.assertEqual(carried.outdated_kind, "")
+
+    def test_reworded_sentence_in_its_block_is_left_for_a_translator(self):
+        self.set_blocks([("a", f"<p>{self.LONG_NEW}</p>")])
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                translation_of__data=self.LONG_NEW
+            ).exists()
+        )
+
+    def test_reworded_sentence_moved_to_another_block_is_left_for_a_translator(self):
+        self.set_blocks([("b", f"<p>{self.LONG_NEW}</p>")])
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                translation_of__data=self.LONG_NEW
+            ).exists()
+        )
+
+    def rows_in(self, block_id):
+        return list(
+            StringTranslation.objects.filter(
+                context__path=f"test_streamfield.{block_id}", locale=self.fr_locale
+            ).values_list("translation_of__data", "data", "translation_type")
+        )
+
+    def test_mark_is_deleted_once_its_text_has_left_the_source(self):
+        self.set_blocks([("a", f"<p>{self.LONG_NEW}</p>")])
+
+        self.assertEqual(self.rows_in("a"), [])
+
+    def test_undone_mark_does_not_come_back_when_the_edit_is_reverted(self):
+        new_source = self.LONG_RESPACED
+        self.set_blocks([("a", f"<p>{new_source}</p>")])
+        self.carried_into("a", new_source).delete()
+
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+
+        self.assertEqual(self.rows_in("a"), [])
+
+    def test_mark_on_text_of_another_source_locale_is_left_alone(self):
+        de_locale = Locale.objects.create(language_code="de")
+        other = String.objects.create(locale=de_locale, data="Klub Prag")
+        mark = self.carried_into("a", self.LONG_OLD)
+        StringTranslation.objects.create(
+            translation_of=other,
+            context=mark.context,
+            locale=self.fr_locale,
+            data=other.data,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+
+        self.assertIn(("Klub Prag", "Klub Prag", "original"), self.rows_in("a"))
+
+    def test_undone_mark_does_not_come_back_from_a_twin_in_another_block(self):
+        new_source = self.LONG_RESPACED
+        twin = ("b", f"<p>{self.LONG_OLD}</p>")
+        self.set_blocks([("a", f"<p>{new_source}</p>"), twin])
+        self.carried_into("a", new_source).delete()
+
+        for text in (self.LONG_OLD, new_source):
+            self.set_blocks([("a", f"<p>{text}</p>"), twin])
+            self.assertEqual(self.rows_in("a"), [])
+        self.assertEqual(len(self.rows_in("b")), 1)
+
+    def test_edited_mark_is_not_replaced_by_a_translated_twin(self):
+        twin = ("b", f"<p>{self.LONG_OLD}</p>")
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>"), twin])
+        row = self.carried_into("b", self.LONG_OLD)
+        row.data = "Translated twin"
+        row.translation_type = StringTranslation.TRANSLATION_TYPE_MANUAL
+        row.save()
+
+        # Last, the text of both blocks is identical again
+        for text in (self.LONG_RESPACED, self.LONG_BOLD, self.LONG_OLD):
+            with self.subTest(text=text):
+                self.set_blocks([("a", f"<p>{text}</p>"), twin])
+                self.assertEqual(self.rows_in("a"), [(text, text, "original")])
+
+    # Two paragraphs of one block with the same words, one with a word in bold
+    SIBLING_EDITS = {
+        "spacing": lambda text: text.replace(" do ", " do\u00a0"),
+        "formatting": lambda text: text.replace("Prvni", "<i>Prvni</i>"),
+    }
+
+    def set_plain_and_bold(self, edit=lambda text: text):
+        self.set_blocks(
+            [("a", f"<p>{edit(self.LONG_OLD)}</p><p>{edit(self.LONG_BOLD)}</p>")]
+        )
+
+    def test_mark_does_not_replace_the_translation_of_a_sibling_in_bold(self):
+        for name, edit in self.SIBLING_EDITS.items():
+            with self.subTest(edit=name):
+                self.set_plain_and_bold()
+                StringTranslation.objects.all().delete()
+                self.keep_original("a", self.LONG_OLD)
+                row = self.keep_original("a", self.LONG_BOLD)
+                row.data = "Translated"
+                row.translation_type = StringTranslation.TRANSLATION_TYPE_MANUAL
+                row.save()
+
+                self.set_plain_and_bold(edit)
+
+                carried = self.carried_into("a", edit(self.LONG_BOLD))
+                self.assertEqual(carried.data, "Translated")
+
+    def test_undone_mark_does_not_come_back_from_a_sibling_in_bold(self):
+        for name, edit in self.SIBLING_EDITS.items():
+            with self.subTest(edit=name):
+                self.set_plain_and_bold()
+                StringTranslation.objects.all().delete()
+                self.keep_original("a", self.LONG_BOLD)
+
+                self.set_plain_and_bold(edit)
+
+                sources = [source for source, _data, _type in self.rows_in("a")]
+                self.assertNotIn(edit(self.LONG_OLD), sources)
+
+    def test_mark_that_followed_its_string_leaves_a_reworded_sibling_alone(self):
+        sibling_old = self.LONG_OLD.replace("Prvni odstavec", "Uvodni text webu")
+        sibling_new = self.LONG_OLD + " dnes"
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p><p>{sibling_old}</p>")])
+        row = self.keep_original("a", sibling_old)
+        row.data = "Translated"
+        row.translation_type = StringTranslation.TRANSLATION_TYPE_MANUAL
+        row.save()
+
+        self.set_blocks([("a", f"<p>{self.LONG_RESPACED}</p><p>{sibling_new}</p>")])
+
+        self.assertEqual(self.carried_into("a", sibling_new).data, "Translated")
+
+    def test_mark_is_deleted_when_the_source_loses_its_last_string(self):
+        self.source.stringsegment_set.all().delete()
+
+        self.source.carry_over_translations({}, [])
+
+        self.assertEqual(self.rows_in("a"), [])
+
+    def test_errored_mark_follows_a_spacing_change(self):
+        StringTranslation.objects.update(has_error=True, field_error="Taken")
+        new_source = self.LONG_RESPACED
+
+        self.set_blocks([("a", f"<p>{new_source}</p>")])
+
+        self.assertFalse(self.carried_into("a", new_source).has_error)
+
+    def test_translation_replacing_a_mark_survives_a_reverted_edit(self):
+        new_source = self.LONG_RESPACED
+        self.set_blocks([("a", f"<p>{new_source}</p>")])
+        carried = self.carried_into("a", new_source)
+        carried.data = "Translated after all"
+        carried.translation_type = StringTranslation.TRANSLATION_TYPE_MANUAL
+        carried.save()
+
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+
+        self.assertEqual(
+            self.carried_into("a", self.LONG_OLD).data, "Translated after all"
+        )
+
+    def test_rewording_a_former_mark_carries_the_translation_that_replaced_it(self):
+        # The mark's text is closer to the last wording than the translated one is
+        translated = self.LONG_OLD + " a zpatky domu vecernim vlakem"
+        self.set_blocks([("a", f"<p>{translated}</p>")])
+        StringTranslation.objects.create(
+            translation_of=String.objects.get(data=translated),
+            context=TranslationContext.objects.get(
+                object_id=self.page.translation_key, path="test_streamfield.a"
+            ),
+            locale=self.fr_locale,
+            data="A trip and back",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+        )
+
+        self.set_blocks([("a", f"<p>{self.LONG_NEW}</p>")])
+
+        carried = self.carried_into("a", self.LONG_NEW)
+        self.assertEqual(carried.data, "A trip and back")
+        self.assertEqual(carried.outdated_kind, "text")
+
+    def test_undone_mark_does_not_come_back_on_the_next_sync(self):
+        new_source = self.LONG_RESPACED
+        self.set_blocks([("a", f"<p>{new_source}</p>")])
+        self.carried_into("a", new_source).delete()
+
+        self.set_blocks([("a", f"<p>{new_source}</p>")])
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                translation_of__data=new_source, locale=self.fr_locale
+            ).exists()
+        )

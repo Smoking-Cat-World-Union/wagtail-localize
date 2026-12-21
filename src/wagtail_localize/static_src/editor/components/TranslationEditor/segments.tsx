@@ -37,21 +37,67 @@ import {
     OVERRIDE_DELETED,
 } from './reducer';
 
-function saveTranslation(
-    segment: StringSegment,
-    value: string,
-    csrfToken: string,
-    dispatch: React.Dispatch<EditorAction>
-) {
-    dispatch({
-        type: EDIT_STRING_TRANSLATION,
-        segmentId: segment.id,
-        value: value,
-    });
+interface SaveTranslationRequest {
+    segment: StringSegment;
+    // The segments sharing this row, see `twinIdsByStringSegment`
+    twinIds: number[];
+    translation?: StringTranslation;
+    // The text to store; an empty value deletes the row
+    value: string;
+    // Keeps the source text as the translation instead of storing `value`
+    keepOriginal?: boolean;
+    csrfToken: string;
+    dispatch: React.Dispatch<EditorAction>;
+}
+
+// What the row shows while the save runs, and after a failed one
+function pendingRow({
+    segment,
+    translation,
+    value,
+    keepOriginal,
+}: SaveTranslationRequest) {
+    if (keepOriginal) {
+        // Keeping the original shows the source text until the server confirms it
+        return { value: segment.source, isOriginal: true };
+    }
     if (value) {
+        return { value, isOriginal: false };
+    }
+    // A delete keeps the row as it was until the server confirms it, so a failed one
+    // still shows the translation that is there
+    return {
+        value: translation ? translation.value : '',
+        isOriginal: translation ? translation.isOriginal : false,
+    };
+}
+
+export function saveTranslation(request: SaveTranslationRequest) {
+    const { segment, twinIds, value, keepOriginal, csrfToken, dispatch } =
+        request;
+    const pending = pendingRow(request);
+    const dispatchToTwins = (action: (segmentId: number) => EditorAction) => {
+        twinIds.forEach((segmentId) => dispatch(action(segmentId)));
+    };
+    const serverError = (segmentId: number): EditorAction => ({
+        type: TRANSLATION_SAVE_SERVER_ERROR,
+        segmentId,
+    });
+
+    dispatchToTwins((segmentId) => ({
+        type: EDIT_STRING_TRANSLATION,
+        segmentId,
+        value: pending.value,
+        isOriginal: pending.isOriginal,
+    }));
+    if (value || keepOriginal) {
         // Create/update the translation
         const formData = new FormData();
-        formData.append('value', value);
+        if (keepOriginal) {
+            formData.append('keep_original', 'true');
+        } else {
+            formData.append('value', value);
+        }
 
         fetch(segment.editUrl, {
             credentials: 'same-origin',
@@ -69,18 +115,13 @@ function saveTranslation(
                 }
             })
             .then((translation: StringTranslationAPI) => {
-                dispatch({
+                dispatchToTwins((segmentId) => ({
                     type: TRANSLATION_SAVED,
-                    segmentId: segment.id,
+                    segmentId,
                     translation,
-                });
+                }));
             })
-            .catch(() => {
-                dispatch({
-                    type: TRANSLATION_SAVE_SERVER_ERROR,
-                    segmentId: segment.id,
-                });
-            });
+            .catch(() => dispatchToTwins(serverError));
     } else {
         // Delete the translation
         fetch(segment.editUrl, {
@@ -89,19 +130,18 @@ function saveTranslation(
             headers: {
                 'X-CSRFToken': csrfToken,
             },
-        }).then((response) => {
-            if (response.status == 200 || response.status == 404) {
-                dispatch({
-                    type: TRANSLATION_DELETED,
-                    segmentId: segment.id,
-                });
-            } else {
-                dispatch({
-                    type: TRANSLATION_SAVE_SERVER_ERROR,
-                    segmentId: segment.id,
-                });
-            }
-        });
+        })
+            .then((response) => {
+                if (response.status == 200 || response.status == 404) {
+                    dispatchToTwins((segmentId) => ({
+                        type: TRANSLATION_DELETED,
+                        segmentId,
+                    }));
+                } else {
+                    dispatchToTwins(serverError);
+                }
+            })
+            .catch(() => dispatchToTwins(serverError));
     }
 }
 
@@ -537,6 +577,7 @@ const SegmentList = styled.ul`
 
 interface EditorStringSegmentProps {
     segment: StringSegment;
+    twinIds: number[];
     translation?: StringTranslation;
     isLocked: boolean;
     isEditing: boolean;
@@ -547,6 +588,7 @@ interface EditorStringSegmentProps {
 
 const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
     segment,
+    twinIds,
     translation,
     isLocked,
     isEditing,
@@ -565,11 +607,22 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
     let buttons: React.ReactElement[] = [];
     let value: React.ReactFragment = <></>;
     const isOutdated = !!translation && !!translation.outdatedKind;
+    const save = (
+        change: Pick<SaveTranslationRequest, 'value' | 'keepOriginal'>
+    ) =>
+        saveTranslation({
+            segment,
+            twinIds,
+            translation,
+            csrfToken,
+            dispatch,
+            ...change,
+        });
 
     if (isEditing && !isLocked) {
         const onClickSave = () => {
             setIsEditing(false);
-            saveTranslation(segment, editingValue, csrfToken, dispatch);
+            save({ value: editingValue });
         };
 
         const onClickCancel = () => {
@@ -605,18 +658,22 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         // the outdated mark on the server
         const onClickKeep = () => {
             if (translation) {
-                saveTranslation(
-                    segment,
-                    translation.value,
-                    csrfToken,
-                    dispatch
-                );
+                save({ value: translation.value });
             }
         };
 
         const onClickEdit = () => {
             setIsEditing(true);
             setEditingValue((translation && translation.value) || '');
+        };
+
+        const onClickKeepOriginal = () => {
+            save({ value: '', keepOriginal: true });
+        };
+
+        // Deleting the kept original leaves the string untranslated again
+        const onClickUndo = () => {
+            save({ value: '' });
         };
 
         if (translation && (translation.comment || translation.outdatedNote)) {
@@ -656,9 +713,28 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         }
 
         if (!isLocked) {
+            const isKeptOriginal = !!translation && translation.isOriginal;
+
+            if (!translation) {
+                buttons.push(
+                    <ActionButton key="keep" onClick={onClickKeepOriginal}>
+                        {gettext('Translation not needed')}
+                    </ActionButton>
+                );
+            }
+            if (isKeptOriginal) {
+                buttons.push(
+                    <ActionButton key="undo" onClick={onClickUndo}>
+                        {gettext('Undo')}
+                    </ActionButton>
+                );
+            }
+            // A kept original is still a string to translate, so its editor says so
             buttons.push(
                 <ActionButton key="edit" onClick={onClickEdit}>
-                    {translation ? gettext('Edit') : gettext('Translate')}
+                    {translation && !isKeptOriginal
+                        ? gettext('Edit')
+                        : gettext('Translate')}
                 </ActionButton>
             );
         }
@@ -1061,6 +1137,8 @@ const EditorRelatedObjectSegment: FunctionComponent<
 };
 
 interface EditorSegmentListProps extends EditorProps, EditorState {
+    // Segment id -> the segments sharing its row, see `twinIdsByStringSegment`
+    twinIds: Map<number, number[]>;
     dispatch: React.Dispatch<EditorAction>;
     csrfToken: string;
 }
@@ -1073,6 +1151,7 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
     stringTranslations,
     segmentOverrides,
     editingSegments,
+    twinIds,
     dispatch,
     csrfToken,
 }) => {
@@ -1093,7 +1172,7 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
     });
 
     const segmentRendered = Array.from(segmentsByFieldBlock.entries()).map(
-        ([fieldBlock, segments]) => {
+        ([fieldBlock, blockSegments]) => {
             const setEditingMode = (segmentId: number, editing: boolean) => {
                 dispatch({
                     type: 'set-editing-mode',
@@ -1103,13 +1182,16 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
             };
 
             // Render segments in field/block
-            const segmentsRendered = segments.map((segment) => {
+            const segmentsRendered = blockSegments.map((segment) => {
                 switch (segment.type) {
                     case 'string': {
                         return (
                             <EditorStringSegment
                                 key={segmentKey(segment)}
                                 segment={segment}
+                                twinIds={
+                                    twinIds.get(segment.id) ?? [segment.id]
+                                }
                                 translation={stringTranslations.get(segment.id)}
                                 isLocked={isLocked}
                                 isEditing={editingSegments.has(segment.id)}
@@ -1152,7 +1234,7 @@ const EditorSegmentList: FunctionComponent<EditorSegmentListProps> = ({
 
             return (
                 <li key={fieldBlock}>
-                    <BlockLabel>{segments[0].location.field}</BlockLabel>
+                    <BlockLabel>{blockSegments[0].location.field}</BlockLabel>
                     <BlockSegments>{segmentsRendered}</BlockSegments>
                 </li>
             );

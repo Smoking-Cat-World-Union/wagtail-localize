@@ -14,7 +14,7 @@ Everything in this module is pure: it works on plain strings, with no database.
 import re
 import unicodedata
 
-from collections import namedtuple
+from collections import Counter, namedtuple
 from difflib import SequenceMatcher
 
 from bs4 import BeautifulSoup
@@ -305,8 +305,12 @@ def source_diff(old, new):
 Recipient = namedtuple("Recipient", "key context_key context_path data")
 Donor = namedtuple(
     "Donor",
-    "key context_key context_path data is_orphan removed_now is_outdated updated_at",
+    "key context_key context_path data is_orphan removed_now is_outdated is_original updated_at",
 )
+
+# The strings held before a sync: a set of (context key, data), and how many of them
+# each (context key, visible text) has
+Previous = namedtuple("Previous", "strings texts")
 
 # Tiers 1 and 2 of `plan_carry_over`: exact matches by text, strongest first.
 EXACT_TIERS = (
@@ -325,17 +329,22 @@ def plan_carry_over(
     elsewhere in the object always beats a fuzzy match inside the block. Otherwise a
     block that lost its sentence to an edit could spend an orphan on a weak fuzzy match
     while the exact twin of that sentence, in another block, stays untranslated. For the
-    same reason an orphan used by an exact match is not also offered to a fuzzy one.
+    same reason an orphan used by an exact match is not also offered to a fuzzy one,
+    unless it is a kept original.
     Text that was moved and reworded in one edit comes last, under its own threshold.
 
-    Among equally strong exact donors the first wins (see `donor_preference`).
+    Among equally strong exact donors the first wins (see `donor_preference`). A kept
+    original (`is_original`) is an exact donor only for a string this sync added (see
+    `may_serve_exact`). In the similarity tiers it competes like any donor, but the pairs
+    it takes are dropped (see `drop_kept_original_similarity_pairs`).
 
     Args:
         recipients: list of (key, context_key, context_path, data) for the current
             strings that have no translation in the locale.
         donors: list of (key, context_key, context_path, data, is_orphan, removed_now,
-            is_outdated, updated_at) for every translation of the object in the locale.
-            An orphan's (context, string) is no longer current.
+            is_outdated, is_original, updated_at) for every translation of the object in
+            the locale. An orphan's (context, string) is no longer current. An original is
+            a kept source text: its translation is the source text itself.
         kept: list of (context_key, data) for the current strings that are not
             recipients, because they already have a row in the locale.
         previous: list of (context_key, data) for every string the object held before
@@ -349,39 +358,129 @@ def plan_carry_over(
     recipients = [Recipient(*row) for row in recipients]
     donors = [Donor(*row) for row in donors]
 
-    pairs = exact_pairs(recipients, donors)
-    served = {recipient_key for recipient_key, _donor_key, _kind in pairs}
-    used_donors = {donor_key for _recipient_key, donor_key, _kind in pairs}
-    pairs += same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold)
-    served = {recipient_key for recipient_key, _donor_key, _kind in pairs}
-    used_donors = {donor_key for _recipient_key, donor_key, _kind in pairs}
-    pairs += cross_block_fuzzy_pairs(
+    exact = exact_pairs(recipients, donors, previous)
+    originals = {donor.key for donor in donors if donor.is_original}
+    # A kept original that was only copied to other blocks stays in the running, unlike a
+    # translation: its own string may have been reworded in place in the same edit
+    blocks = {row.key: row.context_key for row in [*recipients, *donors]}
+    not_followed = originals - {
+        donor_key
+        for recipient_key, donor_key, _kind in exact
+        if blocks[recipient_key] == blocks[donor_key]
+    }
+    similar = same_block_fuzzy_pairs(
+        recipients, donors, served_by(exact), used_by(exact) - not_followed, threshold
+    )
+    # Pairs dropped at the end still count as served and used up to here
+    matched = exact + similar
+    similar += cross_block_fuzzy_pairs(
         recipients,
         donors,
         kept,
         previous,
-        served,
-        used_donors,
+        served_by(matched),
+        used_by(matched),
         threshold,
         cross_block_threshold,
     )
-    return pairs
+    return exact + drop_kept_original_similarity_pairs(similar, originals)
 
 
-def exact_pairs(recipients, donors):
-    # Donors grouped by their text once per tier, so each recipient is a lookup.
-    tiers = [
-        (kind, text_of, group_by_text(donors, text_of)) for kind, text_of in EXACT_TIERS
-    ]
+def served_by(pairs):
+    return {recipient_key for recipient_key, _donor_key, _kind in pairs}
+
+
+def used_by(pairs):
+    return {donor_key for _recipient_key, donor_key, _kind in pairs}
+
+
+def exact_pairs(recipients, donors, previous):
+    """
+    Exact matches by text, strongest tier first; `previous` as in `plan_carry_over`.
+    """
+    previous = Previous(
+        strings=set(previous),
+        texts=Counter((key, comparable_text(data)) for key, data in set(previous)),
+    )
+    # Grouped by the loosest tier's text, so each recipient is a lookup
+    donors_by_text = group_by_text(donors, comparable_text)
     pairs = []
     for recipient in recipients:
-        for kind, text_of, donors_by_text in tiers:
-            candidates = donors_by_text.get(text_of(recipient.data))
-            if candidates:
-                best = donor_preference(recipient, candidates)[0]
+        candidates = [
+            donor
+            for donor in donors_by_text.get(comparable_text(recipient.data), [])
+            if may_serve_exact(recipient, donor, previous)
+        ]
+        # A string's own mark follows it before a translation from elsewhere is tried
+        own_marks = [
+            donor for donor in candidates if is_own_mark(recipient, donor, previous)
+        ]
+        for kind, text_of in EXACT_TIERS:
+            matches = [
+                donor
+                for donor in own_marks or candidates
+                if text_of(donor.data) == text_of(recipient.data)
+            ]
+            if matches:
+                best = donor_preference(recipient, matches)[0]
                 pairs.append((recipient.key, best.key, kind))
                 break
     return pairs
+
+
+def is_own_mark(recipient, donor, previous):
+    """
+    Whether `donor` is the mark of the string that this sync edited into `recipient`.
+
+    Two strings of a block can differ in formatting only. Then just the same formatting
+    tells which of them was edited; after a formatting change neither mark is anyone's
+    own, as a string left waiting beats one wrongly marked as done.
+    """
+    if not (
+        donor.is_original
+        and donor.removed_now
+        and donor.context_key == recipient.context_key
+    ):
+        return False
+    text = comparable_text(recipient.data)
+    return (
+        normalise_spacing(donor.data) == normalise_spacing(recipient.data)
+        or previous.texts[(recipient.context_key, text)] == 1
+    )
+
+
+def may_serve_exact(recipient, donor, previous):
+    """
+    Whether `donor` may give its translation to `recipient` as an exact match.
+
+    A real translation always may. A kept original may follow its own string through an
+    edit, or serve text that is new to the recipient's block. Text the block already held
+    without a mark had it undone, or never got one, so no other string that still keeps
+    the same text may mark it.
+    """
+    if not donor.is_original:
+        return True
+    if is_own_mark(recipient, donor, previous):
+        return (recipient.context_key, recipient.data) not in previous.strings
+    text = comparable_text(recipient.data)
+    return (recipient.context_key, text) not in previous.texts
+
+
+def drop_kept_original_similarity_pairs(pairs, originals):
+    """
+    Removes the similarity pairs whose donor is one of the kept `originals` (keys).
+
+    Originals compete in the similarity tiers like any donor, so a reworded sentence that
+    was kept waits for a translator instead of taking a less similar older translation.
+    A translation written for a closer text still wins. The recipient stays served while
+    planning, so no later tier takes it either. Every kind is dropped, not only text: a
+    spacing or formatting match of a kept original here is one the exact tiers refused.
+    """
+    return [
+        (recipient_key, donor_key, kind)
+        for recipient_key, donor_key, kind in pairs
+        if donor_key not in originals
+    ]
 
 
 def group_by_text(donors, text_of):
@@ -396,16 +495,17 @@ def donor_preference(recipient, donors):
     """
     The donors in the order `recipient` should take them, first one wins.
 
-    Ranked by, most important first: not outdated; an orphan removed by this very edit,
-    then live strings, then older orphans; the longest block path shared with the
-    recipient; the most recently updated. Each rule is a stable sort, applied least
-    important first, so the last pass decides.
+    Ranked by, most important first: not outdated; a real translation over a kept
+    original; an orphan removed by this very edit, then live strings, then older orphans;
+    the longest block path shared with the recipient; the most recently updated. Each
+    rule is a stable sort, applied least important first, so the last pass decides.
     """
     ordered = sorted(donors, key=lambda donor: donor.updated_at, reverse=True)
     ordered.sort(
         key=lambda donor: -shared_path_depth(recipient.context_path, donor.context_path)
     )
     ordered.sort(key=removal_rank)
+    ordered.sort(key=lambda donor: donor.is_original)
     ordered.sort(key=lambda donor: donor.is_outdated)
     return ordered
 
@@ -430,10 +530,11 @@ def shared_path_depth(path_a, path_b):
 
 def same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold):
     """
-    Fuzzy matches inside each block, from the orphans no exact match has taken.
+    Fuzzy matches inside each block, from the orphans that are not in `used_donors`.
 
     Live strings never take part: a live string is still in the source, so it is
-    another sentence, not an older version of this one.
+    another sentence, not an older version of this one. A kept original does take part,
+    and its pair is dropped at the end of `plan_carry_over`.
     """
     pairs = []
     for context_key in dict.fromkeys(recipient.context_key for recipient in recipients):
@@ -482,7 +583,8 @@ def cross_block_fuzzy_pairs(
 
     What counts as another version follows the two thresholds: the cross-block one
     elsewhere, the lower of both in the string's own block. Several new versions in other
-    blocks are not told apart: the closest one takes the translation.
+    blocks are not told apart: the closest one takes the translation. A kept original
+    does take part, and its pair is dropped at the end of `plan_carry_over`.
     """
     unserved = [recipient for recipient in recipients if recipient.key not in served]
     new_strings = [

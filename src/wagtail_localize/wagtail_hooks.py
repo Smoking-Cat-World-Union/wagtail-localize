@@ -91,6 +91,11 @@ def register_admin_urls():
             name="machine_translate",
         ),
         path(
+            "translate/<int:translation_id>/keep_original_remaining/",
+            edit_translation.keep_original_remaining,
+            name="keep_original_remaining",
+        ),
+        path(
             "translate/<int:translation_id>/preview/",
             edit_translation.preview_translation,
             name="preview_translation",

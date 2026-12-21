@@ -14,6 +14,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models, transaction
+from django.db.models import Exists, OuterRef
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -127,6 +128,7 @@ class StringTranslationSerializer(serializers.ModelSerializer):
             "string_id",
             "segment_id",
             "data",
+            "translation_type",
             "error",
             "comment",
             "last_translated_by",
@@ -699,6 +701,8 @@ def edit_translation(request, translation: Translation, instance):
         }
 
     segments = []
+    # Strings of fields without an edit panel: not shown, but still to be translated
+    panelless_strings = []
 
     for segment in string_segments:
         try:
@@ -709,6 +713,7 @@ def edit_translation(request, translation: Translation, instance):
                 segment.context.get_field_path(source_instance),
             )
         except FieldHasNoEditPanelError:
+            panelless_strings.append((segment.string_id, segment.context_id))
             continue
 
         segments.append(
@@ -758,6 +763,11 @@ def edit_translation(request, translation: Translation, instance):
                 "order": segment.order,
             }
         )
+
+    outdated_kinds = {
+        (row.translation_of_id, row.context_id): row.outdated_kind
+        for row in string_translations
+    }
 
     def get_edit_url(instance):
         if isinstance(instance, Page):
@@ -1063,6 +1073,10 @@ def edit_translation(request, translation: Translation, instance):
                     )
                     if add_convert_to_alias_url
                     else None,
+                    "keepOriginalRemainingUrl": reverse(
+                        "wagtail_localize:keep_original_remaining",
+                        args=[translation.id],
+                    ),
                 },
                 "previewModes": [
                     {
@@ -1084,6 +1098,15 @@ def edit_translation(request, translation: Translation, instance):
                 ],
                 "machineTranslator": machine_translator,
                 "segments": segments,
+                "panellessStrings": {
+                    "hasUntranslated": any(
+                        key not in outdated_kinds for key in panelless_strings
+                    ),
+                    "hasOutdatedText": any(
+                        outdated_kinds.get(key) == StringTranslation.OUTDATED_TEXT
+                        for key in panelless_strings
+                    ),
+                },
                 # We serialize the translation data using Django REST Framework.
                 # This gives us a consistent representation with the APIs so we
                 # can dynamically update translations in the view.
@@ -1267,11 +1290,12 @@ def edit_string_translation(request, translation_id, string_segment_id):
         raise PermissionDenied
 
     if request.method == "PUT":
-        string_translation, created = StringTranslation.objects.update_or_create(
-            translation_of_id=string_segment.string_id,
-            locale_id=translation.target_locale_id,
-            context_id=string_segment.context_id,
-            defaults={
+        if request.POST.get("keep_original") == "true":
+            defaults = StringTranslation.original_fields(
+                string_segment.string, request.user
+            )
+        else:
+            defaults = {
                 "data": request.POST["value"],
                 "translation_type": StringTranslation.TRANSLATION_TYPE_MANUAL,
                 "tool_name": "",
@@ -1280,7 +1304,13 @@ def edit_string_translation(request, translation_id, string_segment_id):
                 "field_error": "",
                 "outdated_kind": StringTranslation.OUTDATED_NONE,
                 "outdated_from": None,
-            },
+            }
+
+        string_translation, created = StringTranslation.objects.update_or_create(
+            translation_of_id=string_segment.string_id,
+            locale_id=translation.target_locale_id,
+            context_id=string_segment.context_id,
+            defaults=defaults,
         )
 
         return Response(
@@ -1527,6 +1557,58 @@ def machine_translate(request, translation_id):
             _("Successfully translated with {}.").format(
                 machine_translator.display_name
             ),
+        )
+
+    else:
+        messages.warning(request, _("There isn't anything left to translate."))
+
+    # Work out where to redirect to
+    next_url = get_valid_next_url_from_request(request)
+    if not next_url:
+        # Note: You should always provide a next URL when using this view!
+        next_url = reverse("wagtailadmin_home")
+
+    return redirect(next_url)
+
+
+@require_POST
+def keep_original_remaining(request, translation_id):
+    translation = get_object_or_404(Translation, id=translation_id)
+
+    instance = translation.get_target_instance()
+    if not user_can_edit_instance(request.user, instance):
+        raise PermissionDenied
+
+    # Only strings with no row at all: a translation, an errored or an outdated one
+    # is left for its translator
+    translated = StringTranslation.objects.filter(
+        locale_id=translation.target_locale_id,
+        translation_of_id=OuterRef("string_id"),
+        context_id=OuterRef("context_id"),
+    )
+    missing_segments = (
+        translation.source.stringsegment_set.annotate(has_row=Exists(translated))
+        .filter(has_row=False)
+        .select_related("string")
+    )
+
+    kept_any = False
+    with transaction.atomic():
+        # get_or_create, so a string repeated in one field gets one row
+        for segment in missing_segments:
+            _string_translation, created = StringTranslation.objects.get_or_create(
+                translation_of_id=segment.string_id,
+                locale_id=translation.target_locale_id,
+                context_id=segment.context_id,
+                defaults=StringTranslation.original_fields(
+                    segment.string, request.user
+                ),
+            )
+            kept_any = kept_any or created
+
+    if kept_any:
+        messages.success(
+            request, _("Remaining strings are marked as not needing a translation.")
         )
 
     else:

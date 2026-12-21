@@ -25,6 +25,8 @@ export interface EditStringTranslationAction {
     type: typeof EDIT_STRING_TRANSLATION;
     segmentId: number;
     value: string;
+    // Whether the row is a kept original while the save runs, and after a failed one
+    isOriginal: boolean;
 }
 
 export const TRANSLATION_SAVED = 'translation-saved';
@@ -119,6 +121,7 @@ export function reducer(state: EditorState, action: EditorAction) {
                 outdatedKind: previous ? previous.outdatedKind : '',
                 outdatedNote: previous ? previous.outdatedNote : '',
                 sourceDiff: previous ? previous.sourceDiff : [],
+                isOriginal: action.isOriginal,
             });
             break;
         }
@@ -134,6 +137,7 @@ export function reducer(state: EditorState, action: EditorAction) {
                 outdatedKind: action.translation.outdated_kind,
                 outdatedNote: action.translation.outdated_note,
                 sourceDiff: action.translation.source_diff,
+                isOriginal: action.translation.translation_type === 'original',
             });
             break;
         }

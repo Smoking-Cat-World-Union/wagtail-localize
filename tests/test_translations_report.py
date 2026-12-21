@@ -257,6 +257,31 @@ class TestTranslationReport(TestCase, WagtailTestUtils):
         # Translation is complete for this page, so should be included
         self.assertIn(self.blog_post_translation, response.context["object_list"])
 
+    def test_keeping_the_remaining_strings_moves_a_page_off_the_waiting_list(self):
+        waiting_url = (
+            reverse("wagtail_localize:translations_report")
+            + "?waiting_for_translation=true"
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.blog_post_translation.save_target()
+        response = self.client.get(waiting_url)
+        self.assertIn(self.blog_post_translation, response.context["object_list"])
+
+        self.client.post(
+            reverse(
+                "wagtail_localize:keep_original_remaining",
+                args=[self.blog_post_translation.id],
+            )
+        )
+
+        response = self.client.get(waiting_url)
+        self.assertNotIn(self.blog_post_translation, response.context["object_list"])
+        response = self.client.get(
+            reverse("wagtail_localize:translations_report")
+            + "?waiting_for_translation=false"
+        )
+        self.assertIn(self.blog_post_translation, response.context["object_list"])
+
     def test_filter_by_outdated_sentences_any_matches_text_row(self):
         StringTranslation.objects.create(
             translation_of=self.test_content_string,

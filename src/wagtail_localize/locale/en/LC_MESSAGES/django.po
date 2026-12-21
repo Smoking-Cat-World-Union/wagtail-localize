@@ -92,6 +92,13 @@ msgstr ""
 msgid "Machine translated on {date}"
 msgstr ""
 
+msgid "Translation not needed"
+msgstr ""
+
+#, python-brace-format
+msgid "Marked as not needing a translation on {date}"
+msgstr ""
+
 #: wagtail_localize/models.py:2054
 msgid "Source formatting changed since this translation"
 msgstr ""
@@ -314,6 +321,9 @@ msgstr ""
 
 #: wagtail_localize/views/edit_translation.py:1527
 msgid "There isn't anything left to translate."
+msgstr ""
+
+msgid "Remaining strings are marked as not needing a translation."
 msgstr ""
 
 #: wagtail_localize/views/report.py:148

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Machine translation retranslates strings whose source text changed and leaves formatting-only changes to a translator.
 - The translations report can filter translations holding outdated strings: any change, or text changes only.
 - Translations follow text between blocks. Text cut and pasted into another block, or a duplicated block, reuses the translation it had elsewhere in the same object: unmarked when the text is the same, marked outdated when only the formatting differs. A paragraph both moved and reworded between two syncs keeps its translation too, marked outdated, when both versions have at least eight words and share enough of them: `WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD` (default 0.8). It gets nothing when the page held another version of that text before the sync, or still has one in the original block or among its translated strings, as a reworded copy may differ on purpose. When several new blocks hold a version, the closest one takes the translation. Comparison ignores Unicode composition and invisible characters such as soft hyphens.
+- Strings that should stay in the source language, such as names, venues or slugs, can be marked "Translation not needed" in the translation editor, one at a time or for every string still missing a translation at once. The mark counts as a translation, so the report, the progress and machine translation treat the string as done, and "Undo" removes it. When the source text changes, the mark follows the new text if only spacing or formatting changed, or if the text was moved unchanged to another block; a reworded sentence loses the mark and waits for a translator again, unless an earlier translation in the same place was written for a closer text.
 
 ### Changed
 
@@ -28,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix missing chooser widgets in the translation editor for page, image, document and snippet choosers (and URL or email fields) inside a StructBlock, StreamBlock or ImageBlock nested in a ListBlock that is itself inside another ListBlock.
 - The "Sync translated pages" button in the page listing is hidden from users who may not edit the source page, as they got a permission error.
 - The translation editor no longer renders nothing when an image, document, page or snippet segment points at an object that was deleted. The segment shows an "Image not found" style note instead, and its change button still works.
+- A translated page title with special characters, such as "&", shows its plain text as the page's draft title. It used to show the escaped HTML, e.g. "Rock &amp; Roll".
+- Deleting a translation in the translation editor while the server does not answer shows the server error, instead of staying in the saving state.
+- Saving, deleting or failing a translation of a sentence repeated within one field applies to every occurrence of it, not only the one clicked.
 
 ## [1.15] - 2026-11-23
 

@@ -8,6 +8,10 @@ import CloudIcon from './cloud-solid.svg';
 
 import { EditorProps } from '.';
 import { EditorState, EditorAction } from './reducer';
+import {
+    hasOutdatedTextTranslation,
+    untranslatedStringSegments,
+} from './stringSegments';
 
 const ToolboxWrapper = styled.div`
     &:after {
@@ -52,13 +56,19 @@ const EditorToolbox: FunctionComponent<EditorToolboxProps> = ({
     csrfToken,
     stringTranslations,
     segments,
+    panellessStrings,
 }) => {
     if (isLocked) {
         return <></>;
     }
 
-    const hasUntranslatedSegments =
-        Array.from(stringTranslations.keys()).length < segments.length;
+    const hasUntranslatedStrings =
+        panellessStrings.hasUntranslated ||
+        untranslatedStringSegments(segments, stringTranslations).length > 0;
+    const canMachineTranslate =
+        hasUntranslatedStrings ||
+        panellessStrings.hasOutdatedText ||
+        hasOutdatedTextTranslation(segments, stringTranslations);
 
     const uploadPofileForm = React.useRef<HTMLFormElement>(null);
     const uploadPofileFileInput = React.useRef<HTMLInputElement>(null);
@@ -74,6 +84,19 @@ const EditorToolbox: FunctionComponent<EditorToolboxProps> = ({
 
         if (uploadPofileForm.current) {
             uploadPofileForm.current.submit();
+        }
+    };
+
+    // Keeping every remaining string is hard to undo one by one, so it is confirmed
+    const confirmKeepRemaining = (e: React.FormEvent<HTMLFormElement>) => {
+        if (
+            !window.confirm(
+                gettext(
+                    'Every string without a translation will be marked as not needing one and will show the original text. Continue?'
+                )
+            )
+        ) {
+            e.preventDefault();
         }
     };
 
@@ -153,7 +176,7 @@ const EditorToolbox: FunctionComponent<EditorToolboxProps> = ({
                         <button
                             type="submit"
                             className="button button-primary button--icon"
-                            disabled={!hasUntranslatedSegments}
+                            disabled={!canMachineTranslate}
                         >
                             <StyledCloudIcon />{' '}
                             {gettext('Translate with ') +
@@ -162,6 +185,37 @@ const EditorToolbox: FunctionComponent<EditorToolboxProps> = ({
                     </form>
                 </ToolWrapper>
             )}
+
+            <ToolWrapper>
+                <p>
+                    {gettext(
+                        'Mark every string without a translation as not needing one'
+                    )}
+                </p>
+                <form
+                    action={links.keepOriginalRemainingUrl}
+                    method="post"
+                    onSubmit={confirmKeepRemaining}
+                >
+                    <input
+                        type="hidden"
+                        name="csrfmiddlewaretoken"
+                        value={csrfToken}
+                    />
+                    <input
+                        type="hidden"
+                        name="next"
+                        value={window.location.href}
+                    />
+                    <button
+                        type="submit"
+                        className="button button-secondary"
+                        disabled={!hasUntranslatedStrings}
+                    >
+                        {gettext('Translation not needed for the rest')}
+                    </button>
+                </form>
+            </ToolWrapper>
         </ToolboxWrapper>
     );
 };

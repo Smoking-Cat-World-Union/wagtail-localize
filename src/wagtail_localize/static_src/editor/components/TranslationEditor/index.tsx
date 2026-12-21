@@ -6,6 +6,7 @@ import { Tabs, TabContent } from '../../../common/components/Tabs';
 import { EditorState, reducer } from './reducer';
 import EditorFooter from './footer';
 import EditorSegmentList, { segmentKey } from './segments';
+import { twinIdsByStringSegment } from './stringSegments';
 import EditorToolbox from './toolbox';
 import HideTranslatedSwitch, {
     getTranslatedSegmentIds,
@@ -129,7 +130,11 @@ export interface StringTranslationAPI {
     outdated_kind: OutdatedKind;
     outdated_note: string;
     source_diff: SourceDiffPiece[];
+    translation_type: TranslationType;
 }
+
+// 'original' is a source string kept in the source language, see "Translation not needed"
+export type TranslationType = 'manual' | 'machine' | 'original';
 
 export type OutdatedKind = '' | 'formatting' | 'text';
 
@@ -146,6 +151,7 @@ export interface StringTranslation {
     outdatedKind: OutdatedKind;
     outdatedNote: string;
     sourceDiff: SourceDiffPiece[];
+    isOriginal: boolean;
 }
 
 export interface SegmentOverrideAPI {
@@ -195,6 +201,7 @@ export interface EditorProps {
         deleteUrl: string;
         stopTranslationUrl: string;
         convertToAliasUrl: string;
+        keepOriginalRemainingUrl: string;
     };
     previewModes: PreviewMode[];
     machineTranslator: {
@@ -202,6 +209,11 @@ export interface EditorProps {
         url: string;
     } | null;
     segments: Segment[];
+    // Strings of fields without an edit panel, which are not among the segments
+    panellessStrings: {
+        hasUntranslated: boolean;
+        hasOutdatedText: boolean;
+    };
     initialStringTranslations: StringTranslationAPI[];
     initialOverrides: SegmentOverrideAPI[];
 }
@@ -221,6 +233,7 @@ const TranslationEditor: FunctionComponent<EditorProps> = (props) => {
             outdatedKind: translation.outdated_kind,
             outdatedNote: translation.outdated_note,
             sourceDiff: translation.source_diff,
+            isOriginal: translation.translation_type === 'original',
         });
     });
 
@@ -258,6 +271,9 @@ const TranslationEditor: FunctionComponent<EditorProps> = (props) => {
                   })
                 : null
         );
+
+    // From all segments: a twin can be filtered out of the list that is shown
+    const twinIds = twinIdsByStringSegment(props.segments);
 
     const onHideTranslatedChange = (checked: boolean) => {
         storeHideTranslated(checked);
@@ -347,6 +363,7 @@ const TranslationEditor: FunctionComponent<EditorProps> = (props) => {
                                 <EditorSegmentList
                                     {...props}
                                     segments={tab.segments}
+                                    twinIds={twinIds}
                                     {...state}
                                     dispatch={dispatch}
                                 />
@@ -369,6 +386,7 @@ const TranslationEditor: FunctionComponent<EditorProps> = (props) => {
                                 {...props}
                                 {...state}
                                 segments={visibleSegments}
+                                twinIds={twinIds}
                                 dispatch={dispatch}
                             />
                         ) : (

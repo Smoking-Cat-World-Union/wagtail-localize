@@ -65,6 +65,9 @@ msgstr "Upravit tento obrázek"
 msgid "Edit this page"
 msgstr "Upravit tuto stránku"
 
+msgid "Every string without a translation will be marked as not needing one and will show the original text. Continue?"
+msgstr "U všech řetězců bez překladu se označí, že překlad není potřeba, a zobrazí se původní text. Pokračovat?"
+
 msgid "Fetching document information..."
 msgstr "Získávají se informace o dokumentu..."
 
@@ -73,6 +76,15 @@ msgstr "Získávají se informace o obrázku..."
 
 msgid "Fetching page information..."
 msgstr "Získávají se informace o stránce..."
+
+msgid "Translation not needed for the rest"
+msgstr "U zbytku není překlad potřeba"
+
+msgid "Mark every string without a translation as not needing one"
+msgstr "Označit, že všechny nepřeložené řetězce překlad nepotřebují"
+
+msgid "Translation not needed"
+msgstr "Překlad není potřeba"
 
 msgid "Lock"
 msgstr "Uzamknout"
@@ -109,6 +121,9 @@ msgstr "Přeložit všechny chybějící řetězce pomocí"
 
 msgid "Translate with "
 msgstr "Přeložit pomocí"
+
+msgid "Undo"
+msgstr "Vrátit zpět"
 
 msgid "Unlock"
 msgstr "Odemknout"

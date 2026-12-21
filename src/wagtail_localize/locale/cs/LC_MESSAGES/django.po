@@ -55,6 +55,13 @@ msgstr "Přeloženo ručně dne {date}"
 msgid "Machine translated on {date}"
 msgstr "Strojově přeloženo dne {date}"
 
+msgid "Translation not needed"
+msgstr "Překlad není potřeba"
+
+#, python-brace-format
+msgid "Marked as not needing a translation on {date}"
+msgstr "Označeno, že překlad není potřeba, dne {date}"
+
 msgid ""
 "<{}> tag is not allowed. Strings can only contain standard HTML inline tags "
 "(such as <b>, <a>)"
@@ -145,6 +152,9 @@ msgstr "Úspěšně přeloženo {}."
 
 msgid "There isn't anything left to translate."
 msgstr "Nezůstává nic dalšího k překladu."
+
+msgid "Remaining strings are marked as not needing a translation."
+msgstr "U zbývajících řetězců je označeno, že překlad není potřeba."
 
 msgid "All"
 msgstr "Všechna"

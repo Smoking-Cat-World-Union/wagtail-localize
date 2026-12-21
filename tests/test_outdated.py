@@ -162,6 +162,7 @@ def donor(
     orphan=False,
     removed_now=False,
     outdated=False,
+    original=False,
     updated_at=0,
 ):
     return (
@@ -172,6 +173,7 @@ def donor(
         orphan,
         removed_now,
         outdated,
+        original,
         updated_at,
     )
 
@@ -721,6 +723,262 @@ class TestPlanCarryOverOfMovedAndEditedText(SimpleTestCase):
         )
 
         self.assertEqual(pairs, [("in-place", "old", OUTDATED_KIND_TEXT)])
+
+
+class TestKeptOriginalDonors(SimpleTestCase):
+    """
+    A string kept in the source language is a donor only for the exact tiers: its
+    translation is the source text, so a reworded sentence has nothing to reuse.
+    """
+
+    def plan(self, recipients, donors, previous=()):
+        return plan_carry_over(
+            recipients=recipients,
+            donors=donors,
+            kept=[],
+            previous=list(previous),
+            threshold=THRESHOLD,
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
+        )
+
+    def test_kept_original_serves_a_spacing_change(self):
+        pairs = self.plan(
+            [recipient("new", "ctx-a", "stream.a", "Jede v\u00a0Praze na vylet")],
+            [
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    removed_now=True,
+                    original=True,
+                )
+            ],
+        )
+
+        self.assertEqual(pairs, [("new", "old", SPACING)])
+
+    def test_kept_original_serves_a_formatting_change(self):
+        pairs = self.plan(
+            [recipient("new", "ctx-a", "stream.a", "Jede v Praze <b>na vylet</b>")],
+            [
+                donor(
+                    "old",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    removed_now=True,
+                    original=True,
+                )
+            ],
+        )
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_FORMATTING)])
+
+    def test_kept_original_does_not_serve_a_reworded_sentence_in_its_block(self):
+        donors = [
+            donor(
+                "old",
+                "ctx-a",
+                "stream.a",
+                "Jede v Praze na vylet",
+                orphan=True,
+                original=True,
+            )
+        ]
+        pairs = self.plan(
+            [recipient("new", "ctx-a", "stream.a", "Jede v Praze na vylety")],
+            donors,
+        )
+
+        self.assertEqual(pairs, [])
+
+        # The same donor as a real translation does serve the reworded sentence
+        donors[0] = donor(
+            "old", "ctx-a", "stream.a", "Jede v Praze na vylet", orphan=True
+        )
+        pairs = self.plan(
+            [recipient("new", "ctx-a", "stream.a", "Jede v Praze na vylety")],
+            donors,
+        )
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_TEXT)])
+
+    def test_kept_original_does_not_serve_moved_and_reworded_text(self):
+        donors = [
+            donor(
+                "old",
+                "ctx-a",
+                "stream.a",
+                MOVED_OLD,
+                orphan=True,
+                removed_now=True,
+                original=True,
+            )
+        ]
+        pairs = self.plan([recipient("new", "ctx-b", "stream.b", MOVED_NEW)], donors)
+
+        self.assertEqual(pairs, [])
+
+        donors[0] = donor(
+            "old", "ctx-a", "stream.a", MOVED_OLD, orphan=True, removed_now=True
+        )
+        pairs = self.plan([recipient("new", "ctx-b", "stream.b", MOVED_NEW)], donors)
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_TEXT)])
+
+    def test_real_translation_is_preferred_to_a_kept_original_of_the_same_text(self):
+        pairs = self.plan(
+            [recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            [
+                donor(
+                    "kept",
+                    "ctx-c",
+                    "stream.c",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    removed_now=True,
+                    original=True,
+                    updated_at=2,
+                ),
+                donor(
+                    "real",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    updated_at=1,
+                ),
+            ],
+        )
+
+        self.assertEqual(pairs, [("new", "real", SPACING)])
+
+    def test_kept_original_outranks_an_outdated_translation_of_the_same_text(self):
+        pairs = self.plan(
+            [recipient("new", "ctx-b", "stream.b", "Jede v Praze na vylet")],
+            [
+                donor(
+                    "outdated",
+                    "ctx-a",
+                    "stream.a",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    outdated=True,
+                    updated_at=2,
+                ),
+                donor(
+                    "kept",
+                    "ctx-c",
+                    "stream.c",
+                    "Jede v Praze na vylet",
+                    orphan=True,
+                    removed_now=True,
+                    original=True,
+                    updated_at=1,
+                ),
+            ],
+        )
+
+        self.assertEqual(pairs, [("new", "kept", SPACING)])
+
+
+class TestKeptOriginalAfterUndo(SimpleTestCase):
+    """
+    A kept original marks only text that is new to the recipient's block. Undoing the
+    mark deletes its row, so the next sync must not bring it back.
+    """
+
+    def plan(self, recipients, donors, previous=()):
+        return plan_carry_over(
+            recipients=recipients,
+            donors=donors,
+            kept=[],
+            previous=list(previous),
+            threshold=THRESHOLD,
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
+        )
+
+    def test_live_twin_in_another_block_does_not_mark_an_undone_string_again(self):
+        text = "Jede v Praze na vylet"
+        pairs = self.plan(
+            [recipient("new", "ctx-a", "stream.a", text)],
+            [donor("twin", "ctx-b", "stream.b", text, original=True)],
+            previous=[("ctx-a", text)],
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_newly_duplicated_block_gets_the_mark(self):
+        text = "Jede v Praze na vylet"
+        pairs = self.plan(
+            [recipient("new", "ctx-c", "stream.c", text)],
+            [donor("twin", "ctx-a", "stream.a", text, original=True)],
+            previous=[("ctx-a", text)],
+        )
+
+        self.assertEqual(pairs, [("new", "twin", SPACING)])
+
+    def test_reworded_kept_string_waits_over_an_older_translation_of_its_block(self):
+        # Both donors match equally well; the kept one is the newer, so it is listed
+        # first and takes the recipient, which then waits for a translator
+        pairs = self.plan(
+            [recipient("new", "ctx-a", "stream.a", "Klub Brno")],
+            [
+                donor(
+                    "praha",
+                    "ctx-a",
+                    "stream.a",
+                    "Klub Praha",
+                    orphan=True,
+                    updated_at=1,
+                ),
+                donor(
+                    "brno",
+                    "ctx-a",
+                    "stream.a",
+                    "Bar Brno",
+                    orphan=True,
+                    removed_now=True,
+                    original=True,
+                    updated_at=2,
+                ),
+            ],
+            previous=[("ctx-a", "Bar Brno"), ("ctx-a", "Klub Praha")],
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_reworded_kept_string_waits_although_its_text_was_copied_elsewhere(self):
+        pairs = self.plan(
+            [
+                recipient("copy", "ctx-b", "stream.b", MOVED_OLD),
+                recipient("reworded", "ctx-a", "stream.a", MOVED_NEW),
+            ],
+            [
+                donor(
+                    "older",
+                    "ctx-a",
+                    "stream.a",
+                    HALF_REWRITTEN,
+                    orphan=True,
+                ),
+                donor(
+                    "kept",
+                    "ctx-a",
+                    "stream.a",
+                    MOVED_OLD,
+                    orphan=True,
+                    removed_now=True,
+                    original=True,
+                ),
+            ],
+            previous=[("ctx-a", MOVED_OLD)],
+        )
+
+        self.assertEqual(pairs, [("copy", "kept", SPACING)])
 
 
 class TestRemapLinks(SimpleTestCase):

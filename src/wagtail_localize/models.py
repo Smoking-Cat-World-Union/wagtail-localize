@@ -634,8 +634,13 @@ class TranslationSource(models.Model):
         then formatting only, then a fuzzy match within the same block, then a fuzzy
         match for text that moved and was reworded between two syncs. Each untranslated
         string gets a copy of its donor's translation, flagged as outdated unless the
-        change was whitespace only. The donor is left alone, so that reverting the
-        source finds it again.
+        change was whitespace only. The donor is left alone, so that reverting the source
+        finds it again.
+
+        A kept original (`TRANSLATION_TYPE_ORIGINAL`) is only carried over by the exact
+        tiers, and its copy is the new source text, unmarked. Its own row is deleted once
+        its string has left the source: it holds no work to find again, and it would come
+        back with a reverted edit after the user undid the mark.
 
         `stale_attrs` maps (context id, string id) to the link attributes of the segments
         that were just deleted; see `outdated.remap_links`. `previous_strings` lists
@@ -659,9 +664,6 @@ class TranslationSource(models.Model):
             segments[key] = segment
             current_attrs[key] = json.loads(segment.attrs or "null") or {}
 
-        if not segments:
-            return
-
         for locale_id in self.translations.values_list("target_locale_id", flat=True):
             self._carry_over_locale(
                 locale_id=locale_id,
@@ -672,6 +674,25 @@ class TranslationSource(models.Model):
                 threshold=threshold,
                 cross_block_threshold=cross_block_threshold,
             )
+
+    def _delete_gone_originals(self, locale_id, segments):
+        """
+        Deletes the kept originals whose string is not among the current `segments`.
+
+        The object can also be translated from another locale; its marks are not ours.
+        """
+        originals = StringTranslation.objects.filter(
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+            translation_of__locale_id=self.locale_id,
+            locale_id=locale_id,
+            context__object_id=self.object_id,
+        ).values_list("pk", "context_id", "translation_of_id")
+        gone = [
+            pk
+            for pk, context_id, string_id in originals
+            if (context_id, string_id) not in segments
+        ]
+        StringTranslation.objects.filter(pk__in=gone).delete()
 
     def _carry_over_locale(
         self,
@@ -696,6 +717,7 @@ class TranslationSource(models.Model):
             if key not in translated
         ]
         if not recipients:
+            self._delete_gone_originals(locale_id, segments)
             return
         kept = [
             (segment.context_id, segment.string.data)
@@ -707,8 +729,13 @@ class TranslationSource(models.Model):
             StringTranslation.objects.filter(
                 locale_id=locale_id,
                 context__object_id=self.object_id,
-                has_error=False,
-            ).select_related("translation_of", "outdated_from", "context")
+            )
+            # An error was found in a translation; a kept original is copied afresh
+            .filter(
+                Q(has_error=False)
+                | Q(translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL)
+            )
+            .select_related("translation_of", "outdated_from", "context")
         )
         donors = []
         for row in donor_rows:
@@ -723,9 +750,14 @@ class TranslationSource(models.Model):
                     is_orphan,
                     is_orphan and key in stale_attrs,
                     bool(row.outdated_kind),
+                    row.translation_type == StringTranslation.TRANSLATION_TYPE_ORIGINAL,
                     row.updated_at,
                 )
             )
+
+        # Before the copies are created: deleting the mark of an old title resets the
+        # draft title, which the new row then sets
+        self._delete_gone_originals(locale_id, segments)
 
         donor_rows_by_id = {row.id: row for row in donor_rows}
         for recipient_key, donor_id, kind in plan_carry_over(
@@ -739,27 +771,33 @@ class TranslationSource(models.Model):
             context_id, string_id = recipient_key
             donor = donor_rows_by_id[donor_id]
             segment = segments[recipient_key]
-            donor_key = (donor.context_id, donor.translation_of_id)
-            if donor_key in segments:
-                old_attrs = current_attrs[donor_key]
+            if donor.translation_type == StringTranslation.TRANSLATION_TYPE_ORIGINAL:
+                # A kept original is the source text itself, so the copy is the new source
+                # text, unmarked: there is no old translation whose links need remapping
+                data = segment.string.data
+                outdated_kind, outdated_from = StringTranslation.OUTDATED_NONE, None
             else:
-                old_attrs = stale_attrs.get(donor_key)
+                donor_key = (donor.context_id, donor.translation_of_id)
+                if donor_key in segments:
+                    old_attrs = current_attrs[donor_key]
+                else:
+                    old_attrs = stale_attrs.get(donor_key)
 
-            data = remap_links(
-                translation=donor.data,
-                old_source=donor.translation_of.data,
-                new_source=segment.string.data,
-                old_attrs=old_attrs,
-                new_attrs=current_attrs[recipient_key],
-            )
-            # A row that fails validation is saved as an error, which hides it and blocks
-            # its slot for good, so a carry the new links cannot take is skipped instead.
-            try:
-                validate_translation_links(segment.string.data, data)
-            except ValueError:
-                continue
+                data = remap_links(
+                    translation=donor.data,
+                    old_source=donor.translation_of.data,
+                    new_source=segment.string.data,
+                    old_attrs=old_attrs,
+                    new_attrs=current_attrs[recipient_key],
+                )
+                # A row that fails validation is saved as an error, which hides it and blocks
+                # its slot for good, so a carry the new links cannot take is skipped instead.
+                try:
+                    validate_translation_links(segment.string.data, data)
+                except ValueError:
+                    continue
 
-            outdated_kind, outdated_from = self._outdated_mark(donor, kind)
+                outdated_kind, outdated_from = self._outdated_mark(donor, kind)
             # get_or_create, not bulk_create: it runs save() (the error check, and the
             # title to draft_title signal), and it tolerates a concurrent sync.
             StringTranslation.objects.get_or_create(
@@ -1563,7 +1601,7 @@ class Translation(models.Model):
             po (polib.POFile): A POFile object containing the source translatable strings and any translations.
             delete (boolean, optional): Set to True to delete any translations that do not appear in the PO file.
             user (User, optional): The user who is performing this operation. Used for logging purposes.
-            translation_type ('manual' or 'machine', optional): Whether the translationw as performed by a human or machine. Defaults to 'manual'.
+            translation_type ('manual' or 'machine', optional): Whether the translation was performed by a human or machine. Defaults to 'manual'.
             tool_name (string, optional): The name of the tool that was used to perform the translation. Defaults to ''.
 
         Returns:
@@ -1940,7 +1978,8 @@ class StringTranslation(models.Model):
         context (ForeignKey to TranslationContext): The context that this translation was made in. This allows different
             fields/pages to have different translations of the same source string.
         data (TextField): The translation.
-        translation_type (CharField with choices 'manual' or 'machine'): Whether the translationw as performed by a human or machine.
+        translation_type (CharField with choices 'manual', 'machine' or 'original'): Whether the translation was performed by a human
+            or a machine, or 'original' when the string is deliberately kept in the source language and `data` is the source text.
         tool_name (CharField): The name of the tool that was used to make this translation.
         last_translated_by (ForeignKey to User): The user who last updated this translation.
         created_at (DateTimeField): The date/time that this translation was first created.
@@ -1961,9 +2000,11 @@ class StringTranslation(models.Model):
 
     TRANSLATION_TYPE_MANUAL = "manual"
     TRANSLATION_TYPE_MACHINE = "machine"
+    TRANSLATION_TYPE_ORIGINAL = "original"
     TRANSLATION_TYPE_CHOICES = [
         (TRANSLATION_TYPE_MANUAL, gettext_lazy("Manual")),
         (TRANSLATION_TYPE_MACHINE, gettext_lazy("Machine")),
+        (TRANSLATION_TYPE_ORIGINAL, gettext_lazy("Translation not needed")),
     ]
 
     OUTDATED_KIND_CHOICES = [
@@ -2121,6 +2162,29 @@ class StringTranslation(models.Model):
                 date=self.updated_at.strftime(DATE_FORMAT)
             )
 
+        elif self.translation_type == self.TRANSLATION_TYPE_ORIGINAL:
+            return _("Marked as not needing a translation on {date}").format(
+                date=self.updated_at.strftime(DATE_FORMAT)
+            )
+
+    @classmethod
+    def original_fields(cls, string, user):
+        """
+        The fields of the "Translation not needed" mark for `string`: its source text,
+        kept as the translation. The editor's save and the bulk view both write the mark
+        with these, so it is defined once.
+        """
+        return {
+            "data": string.data,
+            "translation_type": cls.TRANSLATION_TYPE_ORIGINAL,
+            "tool_name": "",
+            "last_translated_by": user,
+            "has_error": False,
+            "field_error": "",
+            "outdated_kind": cls.OUTDATED_NONE,
+            "outdated_from": None,
+        }
+
     def get_outdated_note(self):
         """
         Returns a note saying the source string changed since this translation was
@@ -2137,10 +2201,11 @@ class StringTranslation(models.Model):
 def post_save_string_translation(instance, **kwargs):
     # If the StringTranslation is for a page title, update that page's draft_title field
     if instance.context.path == "title":
-        # Note: if this StringTranslation isn't for a page, this should do nothing
+        # Note: if this StringTranslation isn't for a page, this should do nothing.
+        # The data is escaped HTML, the draft title is plain text
         get_page_model().objects.filter(
             translation_key=instance.context.object_id, locale_id=instance.locale_id
-        ).update(draft_title=instance.data)
+        ).update(draft_title=StringValue(instance.data).render_text())
 
 
 @receiver(post_delete, sender=StringTranslation)
