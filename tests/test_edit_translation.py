@@ -60,6 +60,7 @@ from wagtail_localize.models import (
 from wagtail_localize.strings import StringValue
 from wagtail_localize.views.edit_translation import (
     FieldHasNoEditPanelError,
+    earlier_translation_hints,
     edit_override,
     edit_string_translation,
     get_segment_location_info,
@@ -2295,6 +2296,185 @@ class TestEditTranslationRepeatedSentence(EditTranslationTestData, TestCase):
             translated,
             {segment.id: "Même phrase." for segment in segments},
         )
+
+
+class TestEarlierTranslationHints(EditTranslationTestData, TestCase):
+    FIRST = "The first sentence is here."
+    SECOND = "The second sentence is here."
+    WHOLE = f"{FIRST} {SECOND}"
+    OLD_TRANSLATION = "La premiere phrase est ici. La deuxieme phrase est ici."
+
+    def _translation_of(self, richtext):
+        page = self.home_page.add_child(
+            instance=TestPage(title="Split", slug="split", test_richtextfield=richtext)
+        )
+        source, created = TranslationSource.get_or_create_from_instance(page)
+        translation = Translation.objects.create(
+            source=source, target_locale=self.fr_locale
+        )
+        translation.save_target()
+        return page, source
+
+    def _add_orphan(self, source, old_source=WHOLE, locale=None, **fields):
+        # The row a sync leaves behind: a translation of an old paragraph that the
+        # source holds no longer, in the same block
+        old = String.objects.get_or_create(
+            locale=source.locale,
+            data_hash=String._get_data_hash(old_source),
+            defaults={"data": old_source},
+        )[0]
+        defaults = {
+            "translation_of": old,
+            "context": source.stringsegment_set.first().context,
+            "locale": locale or self.fr_locale,
+            "data": self.OLD_TRANSLATION,
+            "translation_type": StringTranslation.TRANSLATION_TYPE_MANUAL,
+        }
+        return StringTranslation.objects.create(**{**defaults, **fields})
+
+    def _segments_by_source(self, page):
+        response = self.client.get(
+            reverse(
+                "wagtailadmin_pages:edit",
+                args=[page.get_translation(self.fr_locale).id],
+            )
+        )
+        props = json.loads(response.context["props"])
+        return {
+            segment["source"]: segment
+            for segment in props["segments"]
+            if segment["type"] == "string"
+        }
+
+    def test_both_parts_of_an_uncuttable_split_show_the_earlier_translation(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(source)
+
+        segments = self._segments_by_source(page)
+
+        self.assertEqual(
+            segments[self.FIRST]["earlierTranslation"], self.OLD_TRANSLATION
+        )
+        self.assertEqual(
+            segments[self.SECOND]["earlierTranslation"], self.OLD_TRANSLATION
+        )
+
+    def test_second_part_keeps_the_hint_after_the_first_is_translated(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(source)
+        first = source.stringsegment_set.get(string__data=self.FIRST)
+        StringTranslation.objects.create(
+            translation_of_id=first.string_id,
+            context_id=first.context_id,
+            locale=self.fr_locale,
+            data="La premiere phrase est ici.",
+        )
+
+        segments = self._segments_by_source(page)
+
+        self.assertIsNone(segments[self.FIRST]["earlierTranslation"])
+        self.assertEqual(
+            segments[self.SECOND]["earlierTranslation"], self.OLD_TRANSLATION
+        )
+
+    def test_part_marked_as_not_needed_keeps_the_hint_for_undo(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(source)
+        first = source.stringsegment_set.get(string__data=self.FIRST)
+        StringTranslation.objects.create(
+            translation_of_id=first.string_id,
+            context_id=first.context_id,
+            locale=self.fr_locale,
+            data=self.FIRST,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+        segments = self._segments_by_source(page)
+
+        self.assertEqual(
+            segments[self.FIRST]["earlierTranslation"], self.OLD_TRANSLATION
+        )
+
+    def test_no_query_when_every_string_is_translated(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(source)
+        segments = list(source.stringsegment_set.select_related("string"))
+        translated = {(segment.string_id, segment.context_id) for segment in segments}
+        translation = source.translations.get(target_locale=self.fr_locale)
+
+        with self.assertNumQueries(0):
+            hints = earlier_translation_hints(translation, segments, translated)
+
+        self.assertEqual(hints, {})
+
+    def test_rows_of_another_source_locale_are_ignored(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        german = Locale.objects.create(language_code="de")
+        old = String.from_value(german, StringValue(self.WHOLE))
+        self._add_orphan(source, translation_of=old)
+
+        segments = self._segments_by_source(page)
+
+        self.assertIsNone(segments[self.FIRST]["earlierTranslation"])
+
+    def test_no_hint_from_a_kept_original(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(
+            source,
+            data=self.WHOLE,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+        segments = self._segments_by_source(page)
+
+        self.assertIsNone(segments[self.FIRST]["earlierTranslation"])
+        self.assertIsNone(segments[self.SECOND]["earlierTranslation"])
+
+    def test_no_hint_from_an_errored_translation(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(source, has_error=True)
+
+        segments = self._segments_by_source(page)
+
+        self.assertIsNone(segments[self.FIRST]["earlierTranslation"])
+        self.assertIsNone(segments[self.SECOND]["earlierTranslation"])
+
+    def test_no_hint_from_a_paragraph_the_source_still_holds(self):
+        # The whole paragraph is still in the source, with a translation of its own
+        page, source = self._translation_of(
+            f"<p>{self.FIRST}</p><p>{self.SECOND}</p><p>{self.WHOLE}</p>"
+        )
+        self._add_orphan(source)
+
+        segments = self._segments_by_source(page)
+
+        self.assertIsNone(segments[self.FIRST]["earlierTranslation"])
+        self.assertIsNone(segments[self.SECOND]["earlierTranslation"])
+
+    def test_rows_of_another_locale_are_ignored(self):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(source, locale=Locale.objects.create(language_code="de"))
+
+        segments = self._segments_by_source(page)
+
+        self.assertIsNone(segments[self.FIRST]["earlierTranslation"])
+        self.assertIsNone(segments[self.SECOND]["earlierTranslation"])
+
+    def test_links_of_the_earlier_translation_are_unwrapped_when_the_source_has_none(
+        self,
+    ):
+        page, source = self._translation_of(f"<p>{self.FIRST}</p><p>{self.SECOND}</p>")
+        self._add_orphan(
+            source,
+            old_source=f'{self.FIRST} The <a id="a1">second</a> sentence is here.',
+            data='La premiere phrase est ici. La <a id="a1">deuxieme</a> phrase est ici.',
+        )
+
+        segments = self._segments_by_source(page)
+
+        unwrapped = "La premiere phrase est ici. La deuxieme phrase est ici."
+        self.assertEqual(segments[self.FIRST]["earlierTranslation"], unwrapped)
+        self.assertEqual(segments[self.SECOND]["earlierTranslation"], unwrapped)
 
 
 class TestPublishTranslation(EditTranslationTestData, APITestCase):

@@ -81,6 +81,6 @@ set `WAGTAILLOCALIZE_DISABLE_ON_DELETE = True` in your settings file.
 When a source string changes, its translation is carried over to the new version and marked as outdated,
 provided the two versions share enough words. Both limits are a share from 0 to 1:
 
-- `WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD` (default `0.5`) applies to an edit within one block.
+- `WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD` (default `0.5`) applies to an edit within one block. It does not apply to paragraphs joined or split without rewording, unless a joined one was marked "Translation not needed". A split is carried over only where the translation can be cut safely.
 - `WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD` (default `0.8`) applies to text that was moved to another
   block and reworded between two syncs. Raise it to `1.0` to carry over only text that moved without a change of wording.

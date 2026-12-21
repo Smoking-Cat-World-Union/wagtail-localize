@@ -16,6 +16,7 @@ const stringSegment = (
     id,
     contentPath,
     source,
+    earlierTranslation: null,
     editUrl: `/edit/${id}/`,
     location: {
         tab: 'content',

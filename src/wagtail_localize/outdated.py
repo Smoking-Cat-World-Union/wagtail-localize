@@ -12,12 +12,30 @@ Everything in this module is pure: it works on plain strings, with no database.
 """
 
 import re
-import unicodedata
 
 from collections import Counter, namedtuple
 from difflib import SequenceMatcher
 
 from bs4 import BeautifulSoup
+
+from .outdated_text import (
+    OUTDATED_KIND_FORMATTING,
+    OUTDATED_KIND_TEXT,
+    SPACING,
+    comparable,
+    comparable_text,
+    normalise_spacing,
+    shares_enough_words,
+    similarity,
+    word_ratio,
+)
+from .restructured import (
+    Carry,
+    donor_preference,
+    merge_carries,
+    split_carries,
+    whole_donor,
+)
 
 
 # Minimum share of words two source strings must have in common for the newer one to be
@@ -32,71 +50,6 @@ DEFAULT_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD = 0.8
 # Shorter strings are never matched by similarity across blocks: two photo captions that
 # differ only in the name share as many of their words as a real edit does.
 CROSS_BLOCK_MIN_WORDS = 8
-
-OUTDATED_KIND_FORMATTING = "formatting"
-OUTDATED_KIND_TEXT = "text"
-
-# Result of `classify_change` for a change that does not alter what the reader sees
-# or what the translator needs to redo, so the translation is reused unmarked.
-SPACING = "spacing"
-
-
-# Soft hyphen, zero width space, zero width non-joiner and joiner, word joiner, BOM.
-# Invisible to the reader, so an edit that only adds or removes one is no edit at all.
-INVISIBLE_RE = re.compile(
-    "[" + "".join(map(chr, (0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF))) + "]"
-)
-
-
-def normalise_spacing(text):
-    """
-    Turns every run of whitespace, no-break spaces included, into one space.
-
-    Letters are composed (NFC) and invisible characters dropped first, so two strings
-    that read the same compare equal.
-    """
-    composed = INVISIBLE_RE.sub("", unicodedata.normalize("NFC", text))
-    # str.split() with no argument already splits on U+00A0; only the entity needs help.
-    return " ".join(composed.replace("&nbsp;", " ").split())
-
-
-LINE_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
-INLINE_TAG_RE = re.compile(r"<[^>]*>")
-
-
-def strip_inline_tags(text):
-    """Removes inline HTML tags (<b>, <a id="a1">, <br/> ...), keeping their text."""
-    return INLINE_TAG_RE.sub("", LINE_BREAK_RE.sub(" ", text))
-
-
-def comparable_text(data):
-    """The text a reader sees: no tags, one kind of whitespace."""
-    return normalise_spacing(strip_inline_tags(data))
-
-
-def similarity(new_data, old_data):
-    """
-    How much of the reader-visible text two source strings share, from 0 to 1.
-
-    Compares word sequences with difflib's SequenceMatcher: it is stdlib, honours
-    word order (a reordered sentence is a different sentence) and, unlike a bag of
-    words, ignores nothing that repeats.
-    """
-    return word_ratio(comparable_text(new_data), comparable_text(old_data))
-
-
-def word_ratio(text_a, text_b):
-    return SequenceMatcher(None, text_a.split(), text_b.split()).ratio()
-
-
-# A source string in the forms the comparisons need, so that a string compared with many
-# others is not normalised again for each of them.
-Comparable = namedtuple("Comparable", "spacing text words")
-
-
-def comparable(data):
-    text = comparable_text(data)
-    return Comparable(normalise_spacing(data), text, text.split())
 
 
 def classify_change(new, old, threshold):
@@ -113,16 +66,6 @@ def classify_change(new, old, threshold):
     if shares_enough_words(new.words, old.words, threshold):
         return OUTDATED_KIND_TEXT
     return None
-
-
-def shares_enough_words(words_a, words_b, threshold):
-    matcher = SequenceMatcher(None, words_a, words_b)
-    # The quick ratios are cheap upper bounds, so most unrelated pairs stop there.
-    return (
-        matcher.real_quick_ratio() >= threshold
-        and matcher.quick_ratio() >= threshold
-        and matcher.ratio() >= threshold
-    )
 
 
 def pair_changes(new_strings, orphans, threshold):
@@ -226,6 +169,18 @@ def remap_links(translation, old_source, new_source, old_attrs, new_attrs):
     return str(soup) if changed else translation
 
 
+def unused_links(new_attrs, translation):
+    """The new link attributes whose ids the translation does not use."""
+    used = {
+        link["id"]
+        for link in BeautifulSoup(translation, "html.parser").find_all("a")
+        if link.get("id")
+    }
+    return {
+        link_id: attrs for link_id, attrs in new_attrs.items() if link_id not in used
+    }
+
+
 def same_link_layout(old_source, new_source):
     """
     True when both strings hold the same links, each with the same text under the
@@ -305,7 +260,7 @@ def source_diff(old, new):
 Recipient = namedtuple("Recipient", "key context_key context_path data")
 Donor = namedtuple(
     "Donor",
-    "key context_key context_path data is_orphan removed_now is_outdated is_original updated_at",
+    "key context_key context_path data is_orphan removed_now is_outdated is_original updated_at translation",
 )
 
 # The strings held before a sync: a set of (context key, data), and how many of them
@@ -331,10 +286,12 @@ def plan_carry_over(
     while the exact twin of that sentence, in another block, stays untranslated. For the
     same reason an orphan used by an exact match is not also offered to a fuzzy one,
     unless it is a kept original.
-    Text that was moved and reworded in one edit comes last, under its own threshold.
+    Paragraphs that were joined into one, or one paragraph split into several, come after
+    the exact tiers and before the same-block similarity: see `restructured`. Text that was
+    moved and reworded in one edit comes last, under its own threshold.
 
-    Among equally strong exact donors the first wins (see `donor_preference`). A kept
-    original (`is_original`) is an exact donor only for a string this sync added (see
+    Among equally strong exact donors the first wins (see `restructured.donor_preference`).
+    A kept original (`is_original`) is an exact donor only for a string this sync added (see
     `may_serve_exact`). In the similarity tiers it competes like any donor, but the pairs
     it takes are dropped (see `drop_kept_original_similarity_pairs`).
 
@@ -342,9 +299,9 @@ def plan_carry_over(
         recipients: list of (key, context_key, context_path, data) for the current
             strings that have no translation in the locale.
         donors: list of (key, context_key, context_path, data, is_orphan, removed_now,
-            is_outdated, is_original, updated_at) for every translation of the object in
-            the locale. An orphan's (context, string) is no longer current. An original is
-            a kept source text: its translation is the source text itself.
+            is_outdated, is_original, updated_at, translation) for every translation of the
+            object in the locale. An orphan's (context, string) is no longer current. An
+            original is a kept source text: its translation is the source text itself.
         kept: list of (context_key, data) for the current strings that are not
             recipients, because they already have a row in the locale.
         previous: list of (context_key, data) for every string the object held before
@@ -353,7 +310,9 @@ def plan_carry_over(
         cross_block_threshold: the minimum `similarity` for an edit of moved text.
 
     Returns:
-        list of (recipient_key, donor_key, kind), `kind` as in `classify_change`.
+        list of `Carry`: the recipient, the donor parts its translation is made of (in
+        reading order), and `kind` as in `classify_change`. A recipient that has no carry
+        is left untranslated.
     """
     recipients = [Recipient(*row) for row in recipients]
     donors = [Donor(*row) for row in donors]
@@ -364,39 +323,67 @@ def plan_carry_over(
     # translation: its own string may have been reworded in place in the same edit
     blocks = {row.key: row.context_key for row in [*recipients, *donors]}
     not_followed = originals - {
-        donor_key
-        for recipient_key, donor_key, _kind in exact
-        if blocks[recipient_key] == blocks[donor_key]
+        part.donor_key
+        for carry in exact
+        for part in carry.parts
+        if blocks[carry.recipient_key] == blocks[part.donor_key]
     }
+    merged = merge_carries(
+        recipients, donors, previous, served_by(exact), used_by(exact)
+    )
+    split, split_used = split_carries(
+        recipients,
+        donors,
+        previous,
+        served_by(exact + merged),
+        used_by(exact + merged),
+    )
+    claimed = exact + merged + split
     similar = same_block_fuzzy_pairs(
-        recipients, donors, served_by(exact), used_by(exact) - not_followed, threshold
+        recipients,
+        donors,
+        served_by(claimed),
+        (used_by(exact) - not_followed) | used_by(merged) | split_used,
+        threshold,
     )
     # Pairs dropped at the end still count as served and used up to here
-    matched = exact + similar
+    matched = claimed + similar
     similar += cross_block_fuzzy_pairs(
         recipients,
         donors,
         kept,
         previous,
         served_by(matched),
-        used_by(matched),
+        used_by(exact + merged + similar) | split_used,
         threshold,
         cross_block_threshold,
     )
-    return exact + drop_kept_original_similarity_pairs(similar, originals)
+    carries = claimed + drop_kept_original_similarity_pairs(similar, originals)
+    # A split that cannot be cut serves its recipients with nothing to carry
+    return [carry for carry in carries if carry.parts]
 
 
-def served_by(pairs):
-    return {recipient_key for recipient_key, _donor_key, _kind in pairs}
+def served_by(carries):
+    return {carry.recipient_key for carry in carries}
 
 
-def used_by(pairs):
-    return {donor_key for _recipient_key, donor_key, _kind in pairs}
+def used_by(carries):
+    return {part.donor_key for carry in carries for part in carry.parts}
+
+
+def whole_donor_carries(pairs, donors):
+    """Carries from the (recipient_key, donor_key, kind) pairs of a similarity tier."""
+    by_key = {donor.key: donor for donor in donors}
+    return [
+        Carry(recipient_key, (whole_donor(by_key[donor_key]),), kind)
+        for recipient_key, donor_key, kind in pairs
+    ]
 
 
 def exact_pairs(recipients, donors, previous):
     """
-    Exact matches by text, strongest tier first; `previous` as in `plan_carry_over`.
+    Exact matches by text, strongest tier first, as `Carry`s; `previous` as in
+    `plan_carry_over`.
     """
     previous = Previous(
         strings=set(previous),
@@ -423,7 +410,7 @@ def exact_pairs(recipients, donors, previous):
             ]
             if matches:
                 best = donor_preference(recipient, matches)[0]
-                pairs.append((recipient.key, best.key, kind))
+                pairs.append(Carry(recipient.key, (whole_donor(best),), kind))
                 break
     return pairs
 
@@ -466,7 +453,7 @@ def may_serve_exact(recipient, donor, previous):
     return (recipient.context_key, text) not in previous.texts
 
 
-def drop_kept_original_similarity_pairs(pairs, originals):
+def drop_kept_original_similarity_pairs(carries, originals):
     """
     Removes the similarity pairs whose donor is one of the kept `originals` (keys).
 
@@ -477,9 +464,9 @@ def drop_kept_original_similarity_pairs(pairs, originals):
     spacing or formatting match of a kept original here is one the exact tiers refused.
     """
     return [
-        (recipient_key, donor_key, kind)
-        for recipient_key, donor_key, kind in pairs
-        if donor_key not in originals
+        carry
+        for carry in carries
+        if not any(part.donor_key in originals for part in carry.parts)
     ]
 
 
@@ -491,43 +478,6 @@ def group_by_text(donors, text_of):
     return groups
 
 
-def donor_preference(recipient, donors):
-    """
-    The donors in the order `recipient` should take them, first one wins.
-
-    Ranked by, most important first: not outdated; a real translation over a kept
-    original; an orphan removed by this very edit, then live strings, then older orphans;
-    the longest block path shared with the recipient; the most recently updated. Each
-    rule is a stable sort, applied least important first, so the last pass decides.
-    """
-    ordered = sorted(donors, key=lambda donor: donor.updated_at, reverse=True)
-    ordered.sort(
-        key=lambda donor: -shared_path_depth(recipient.context_path, donor.context_path)
-    )
-    ordered.sort(key=removal_rank)
-    ordered.sort(key=lambda donor: donor.is_original)
-    ordered.sort(key=lambda donor: donor.is_outdated)
-    return ordered
-
-
-def removal_rank(donor):
-    if donor.removed_now:
-        return 0
-    if not donor.is_orphan:
-        return 1
-    return 2
-
-
-def shared_path_depth(path_a, path_b):
-    """How many leading dot-separated components two context paths have in common."""
-    depth = 0
-    for part_a, part_b in zip(path_a.split("."), path_b.split("."), strict=False):
-        if part_a != part_b:
-            break
-        depth += 1
-    return depth
-
-
 def same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold):
     """
     Fuzzy matches inside each block, from the orphans that are not in `used_donors`.
@@ -536,7 +486,7 @@ def same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold):
     another sentence, not an older version of this one. A kept original does take part,
     and its pair is dropped at the end of `plan_carry_over`.
     """
-    pairs = []
+    carries = []
     for context_key in dict.fromkeys(recipient.context_key for recipient in recipients):
         new_strings = [
             (recipient.key, recipient.data)
@@ -554,12 +504,15 @@ def same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold):
             key=lambda donor: donor.updated_at,
             reverse=True,
         )
-        pairs += pair_changes(
-            new_strings=new_strings,
-            orphans=[(donor.key, donor.data) for donor in orphans],
-            threshold=threshold,
+        carries += whole_donor_carries(
+            pair_changes(
+                new_strings=new_strings,
+                orphans=[(donor.key, donor.data) for donor in orphans],
+                threshold=threshold,
+            ),
+            orphans,
         )
-    return pairs
+    return carries
 
 
 def cross_block_fuzzy_pairs(
@@ -644,10 +597,13 @@ def cross_block_fuzzy_pairs(
         key=lambda donor: donor.updated_at,
         reverse=True,
     )
-    return pair_changes(
-        new_strings=new_strings,
-        orphans=[(donor.key, donor.data) for donor in removed],
-        threshold=cross_block_threshold,
+    return whole_donor_carries(
+        pair_changes(
+            new_strings=new_strings,
+            orphans=[(donor.key, donor.data) for donor in removed],
+            threshold=cross_block_threshold,
+        ),
+        removed,
     )
 
 

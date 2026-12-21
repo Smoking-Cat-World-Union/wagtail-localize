@@ -149,6 +149,12 @@ msgstr "Všechny úseky jsou přeložené."
 msgid "Accept without edits"
 msgstr "Přijmout bez úprav"
 
+msgid "Earlier translation of the whole paragraph"
+msgstr "Dřívější překlad celého odstavce"
+
+msgid "Start from this translation"
+msgstr "Začít od tohoto překladu"
+
 msgid "Document not found"
 msgstr "Dokument nebyl nalezen"
 

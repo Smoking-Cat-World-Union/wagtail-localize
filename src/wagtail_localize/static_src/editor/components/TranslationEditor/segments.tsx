@@ -475,6 +475,24 @@ const SourceDiff: FunctionComponent<{ pieces: SourceDiffPiece[] }> = ({
     </>
 );
 
+// The earlier translation of a split paragraph: a hint to start from, set apart from
+// the source and the translation, and never mistaken for either
+const EarlierTranslation = styled.div`
+    margin-top: 0.5em;
+    padding: 0.4em 0.8em;
+    border-left: 3px solid
+        var(--w-color-border-furniture, var(--w-color-grey-100));
+    color: var(--w-color-text-label, var(--w-color-grey-600));
+    font-size: 0.9em;
+    line-height: 1.5em;
+`;
+
+const EarlierTranslationLabel = styled.span`
+    display: block;
+    font-size: 0.8em;
+    font-weight: bold;
+`;
+
 const SegmentValue = styled.div`
     padding: 0.9em 1.2em;
 
@@ -607,6 +625,9 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
     let buttons: React.ReactElement[] = [];
     let value: React.ReactFragment = <></>;
     const isOutdated = !!translation && !!translation.outdatedKind;
+    // The hint lives only while the string has no translation and is not being edited
+    const showEarlier =
+        !translation && !isEditing && !!segment.earlierTranslation;
     const save = (
         change: Pick<SaveTranslationRequest, 'value' | 'keepOriginal'>
     ) =>
@@ -676,6 +697,12 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
             save({ value: '' });
         };
 
+        // Opens the editor on the earlier translation, to be changed before it is saved
+        const onClickStart = () => {
+            setIsEditing(true);
+            setEditingValue(segment.earlierTranslation || '');
+        };
+
         if (translation && (translation.comment || translation.outdatedNote)) {
             // The note leads, before the translator's avatar: it is about the
             // source, while the avatar and comment say who translated it and when
@@ -715,6 +742,13 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
         if (!isLocked) {
             const isKeptOriginal = !!translation && translation.isOriginal;
 
+            if (showEarlier) {
+                buttons.push(
+                    <ActionButton key="start" onClick={onClickStart}>
+                        {gettext('Start from this translation')}
+                    </ActionButton>
+                );
+            }
             if (!translation) {
                 buttons.push(
                     <ActionButton key="keep" onClick={onClickKeepOriginal}>
@@ -766,6 +800,14 @@ const EditorStringSegment: FunctionComponent<EditorStringSegmentProps> = ({
                     segment.source
                 )}
             </SegmentSource>
+            {showEarlier ? (
+                <EarlierTranslation>
+                    <EarlierTranslationLabel>
+                        {gettext('Earlier translation of the whole paragraph')}
+                    </EarlierTranslationLabel>
+                    {segment.earlierTranslation}
+                </EarlierTranslation>
+            ) : null}
             <SegmentValue>{value}</SegmentValue>
             <SegmentToolbar>
                 <li>

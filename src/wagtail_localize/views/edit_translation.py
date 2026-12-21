@@ -64,7 +64,8 @@ from wagtail_localize.models import (
     Translation,
     TranslationSource,
 )
-from wagtail_localize.outdated import source_diff
+from wagtail_localize.outdated import remap_links, source_diff
+from wagtail_localize.restructured import Orphan, Untranslated, earlier_translations
 from wagtail_localize.segments import StringSegmentValue
 
 
@@ -505,6 +506,70 @@ def get_segment_location_info(
         }
 
 
+def earlier_translation_hints(translation, string_segments, translated):
+    """
+    The earlier translation to start from for each untranslated string segment, as
+    `{(string id, context id): text}`. See `restructured.earlier_translations`.
+
+    `translated` holds the (string id, context id) pairs that have a translation in the
+    target locale. A kept original is not one: undoing its mark brings the hint back.
+
+    Donors are the object's other rows in that locale, from the same source locale: not
+    kept originals, not errored, and never for a string its block still holds. The text is
+    the donor's translation with its links made safe for the segment's source.
+    """
+    segments = {
+        (segment.string_id, segment.context_id): segment
+        for segment in string_segments
+        if (segment.string_id, segment.context_id) not in translated
+    }
+    if not segments:
+        return {}
+
+    current = {(segment.string_id, segment.context_id) for segment in string_segments}
+    rows = (
+        StringTranslation.objects.filter(
+            locale_id=translation.target_locale_id,
+            context__object_id=translation.source.object_id,
+            translation_of__locale_id=translation.source.locale_id,
+            has_error=False,
+        )
+        .exclude(translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL)
+        .select_related("translation_of")
+    )
+    donors = [
+        Orphan(
+            key=(row.translation_of_id, row.context_id),
+            context_key=row.context_id,
+            data=row.translation_of.data,
+            translation=row.data,
+            updated_at=row.updated_at,
+        )
+        for row in rows
+        if (row.translation_of_id, row.context_id) not in current
+    ]
+    strings = [
+        Untranslated(
+            key=key,
+            context_key=segment.context_id,
+            data=segment.string.data,
+        )
+        for key, segment in segments.items()
+    ]
+
+    hints = {}
+    for key, donor in earlier_translations(strings, donors).items():
+        segment = segments[key]
+        hints[key] = remap_links(
+            translation=donor.translation,
+            old_source=donor.data,
+            new_source=segment.string.data,
+            old_attrs=None,
+            new_attrs={},
+        )
+    return hints
+
+
 def edit_translation(request, translation: Translation, instance):
     if isinstance(instance, Page):
         # Page
@@ -645,6 +710,15 @@ def edit_translation(request, translation: Translation, instance):
 
     string_segments = translation.source.stringsegment_set.all().order_by("order")
     string_translations = string_segments.get_translations(translation.target_locale)
+    earlier_hints = earlier_translation_hints(
+        translation,
+        string_segments,
+        {
+            (row.translation_of_id, row.context_id)
+            for row in string_translations
+            if row.translation_type != StringTranslation.TRANSLATION_TYPE_ORIGINAL
+        },
+    )
     # Every segment of a (string, context) pair shows the same translation
     segment_ids = defaultdict(list)
     for segment_id, string_id, context_id in string_segments.values_list(
@@ -722,6 +796,9 @@ def edit_translation(request, translation: Translation, instance):
                 "id": segment.id,
                 "contentPath": segment.context.path,
                 "source": segment.string.data,
+                "earlierTranslation": earlier_hints.get(
+                    (segment.string_id, segment.context_id)
+                ),
                 "location": location_info,
                 "editUrl": reverse(
                     "wagtail_localize:edit_string_translation",

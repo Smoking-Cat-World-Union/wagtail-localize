@@ -85,6 +85,8 @@ export interface SegmentCommon {
 export interface StringSegment extends SegmentCommon {
     type: 'string';
     source: string;
+    // The translation of the whole paragraph this string was split from, as a hint
+    earlierTranslation: string | null;
     editUrl: string;
 }
 

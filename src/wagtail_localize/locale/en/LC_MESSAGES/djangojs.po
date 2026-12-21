@@ -14,6 +14,14 @@ msgstr ""
 msgid "Accept without edits"
 msgstr ""
 
+#: src/wagtail_localize/static_src/editor/components/TranslationEditor/segments.tsx:806
+msgid "Earlier translation of the whole paragraph"
+msgstr ""
+
+#: src/wagtail_localize/static_src/editor/components/TranslationEditor/segments.tsx:748
+msgid "Start from this translation"
+msgstr ""
+
 #: src/wagtail_localize/static_src/common/components/ActionMenu/index.tsx:84
 msgid "Actions"
 msgstr ""

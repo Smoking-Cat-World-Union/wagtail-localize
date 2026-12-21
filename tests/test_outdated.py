@@ -9,14 +9,29 @@ from wagtail_localize.outdated import (
     comparable,
     normalise_spacing,
     pair_changes,
-    plan_carry_over,
     remap_links,
     source_diff,
+)
+from wagtail_localize.outdated import plan_carry_over as plan_carries
+from wagtail_localize.restructured import (
+    Carry,
+    Orphan,
+    Part,
+    Untranslated,
+    earlier_translations,
 )
 
 
 THRESHOLD = 0.5
 CROSS_BLOCK_THRESHOLD = 0.8
+
+
+def plan_carry_over(**kwargs):
+    """The carries as (recipient_key, donor_key, kind): every test here takes whole donors."""
+    return [
+        (carry.recipient_key, carry.parts[0].donor_key, carry.kind)
+        for carry in plan_carries(**kwargs)
+    ]
 
 
 class TestNormaliseSpacing(SimpleTestCase):
@@ -164,6 +179,7 @@ def donor(
     outdated=False,
     original=False,
     updated_at=0,
+    translation=None,
 ):
     return (
         key,
@@ -175,6 +191,7 @@ def donor(
         outdated,
         original,
         updated_at,
+        translation,
     )
 
 
@@ -1129,3 +1146,1022 @@ class TestSourceDiff(SimpleTestCase):
     def test_empty_strings(self):
         self.assertEqual(source_diff("", ""), [])
         self.assertEqual(source_diff("", "Nové"), [["added", "Nové"]])
+
+
+class CarryTestCase(SimpleTestCase):
+    """Helpers for planner tests that build whole donors and recipients by block."""
+
+    def plan(self, recipients, donors, previous=None):
+        return plan_carries(
+            recipients=recipients,
+            donors=donors,
+            kept=[],
+            previous=self.before_sync(donors) if previous is None else previous,
+            threshold=THRESHOLD,
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
+        )
+
+    def before_sync(self, donors):
+        return [(row[1], row[3]) for row in donors]
+
+    def new(self, key, block, data):
+        return recipient(key, f"ctx-{block}", f"stream.{block}", data)
+
+    def removed(self, key, block, data, translation=None, original=False):
+        return donor(
+            key,
+            f"ctx-{block}",
+            f"stream.{block}",
+            data,
+            orphan=True,
+            removed_now=True,
+            original=original,
+            translation=translation,
+        )
+
+    def assertNoMerge(self, carries):
+        self.assertFalse([carry for carry in carries if len(carry.parts) > 1])
+
+
+class TestExactMerge(CarryTestCase):
+    """
+    Two paragraphs that were joined into one keep both translations, joined, as a
+    formatting change: only the paragraph break moved.
+    """
+
+    def test_two_paragraphs_joined_into_one_keep_both_translations(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze. Na vylet jdeme pesky.")],
+            [
+                self.removed(
+                    "one", "a", "Jede v Praze.", translation="Goes to Prague."
+                ),
+                self.removed(
+                    "two", "a", "Na vylet jdeme pesky.", translation="We walk on it."
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "joined",
+                    (
+                        Part("one", "Jede v Praze.", "Goes to Prague."),
+                        Part("two", "Na vylet jdeme pesky.", "We walk on it."),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                )
+            ],
+        )
+
+    def test_three_paragraphs_joined_into_one_keep_all_three_translations(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze. Na vylet. Zpet pozdeji.")],
+            [
+                self.removed("one", "a", "Jede v Praze.", translation="T1"),
+                self.removed("two", "a", "Na vylet.", translation="T2"),
+                self.removed("three", "a", "Zpet pozdeji.", translation="T3"),
+            ],
+        )
+
+        self.assertEqual(
+            [part.translation for part in carries[0].parts], ["T1", "T2", "T3"]
+        )
+        self.assertEqual(len(carries), 1)
+
+    def test_parts_follow_the_reading_order_of_the_new_text(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze. Na vylet.")],
+            [
+                self.removed("second", "a", "Na vylet.", translation="T2"),
+                self.removed("first", "a", "Jede v Praze.", translation="T1"),
+            ],
+        )
+
+        self.assertEqual(
+            [part.donor_key for part in carries[0].parts], ["first", "second"]
+        )
+
+    def test_paragraphs_from_two_blocks_merge_into_one_in_a_third(self):
+        carries = self.plan(
+            [self.new("joined", "c", "Jede v Praze. Na vylet.")],
+            [
+                self.removed("one", "a", "Jede v Praze.", translation="T1"),
+                self.removed("two", "b", "Na vylet.", translation="T2"),
+            ],
+        )
+
+        self.assertEqual([part.donor_key for part in carries[0].parts], ["one", "two"])
+
+    def test_donor_that_is_a_prefix_of_another_donor_is_backtracked(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze na vylet. Zitra jdeme.")],
+            [
+                self.removed("short", "a", "Jede v Praze", translation="T1"),
+                self.removed("long", "a", "Jede v Praze na vylet.", translation="T2"),
+                self.removed("rest", "a", "Zitra jdeme.", translation="T3"),
+            ],
+        )
+
+        self.assertEqual(
+            [part.donor_key for part in carries[0].parts], ["long", "rest"]
+        )
+
+    def test_merge_is_refused_with_an_outdated_donor(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze. Na vylet.")],
+            [
+                self.removed("one", "a", "Jede v Praze.", translation="T1"),
+                donor(
+                    "two",
+                    "ctx-a",
+                    "stream.a",
+                    "Na vylet.",
+                    orphan=True,
+                    removed_now=True,
+                    outdated=True,
+                    translation="T2",
+                ),
+            ],
+        )
+
+        self.assertNoMerge(carries)
+
+    def test_merge_is_refused_with_an_older_orphan(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze. Na vylet.")],
+            [
+                self.removed("one", "a", "Jede v Praze.", translation="T1"),
+                donor(
+                    "two",
+                    "ctx-a",
+                    "stream.a",
+                    "Na vylet.",
+                    orphan=True,
+                    translation="T2",
+                ),
+            ],
+        )
+
+        self.assertNoMerge(carries)
+
+    def test_merge_is_refused_with_a_live_string(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Jede v Praze. Na vylet.")],
+            [
+                self.removed("one", "a", "Jede v Praze.", translation="T1"),
+                donor("two", "ctx-a", "stream.a", "Na vylet.", translation="T2"),
+            ],
+        )
+
+        self.assertNoMerge(carries)
+
+    def test_kept_original_is_no_part_of_a_merge(self):
+        carries = self.plan(
+            [self.new("joined", "a", "Petr Novak. Na vylet jdeme.")],
+            [
+                self.removed(
+                    "name", "a", "Petr Novak.", translation="Petr Novak.", original=True
+                ),
+                self.removed(
+                    "trip", "a", "Na vylet jdeme.", translation="We go on trip."
+                ),
+            ],
+        )
+
+        self.assertNoMerge(carries)
+
+
+class TestJoinedAndReworded(CarryTestCase):
+    """
+    Paragraphs joined and reworded in one edit are no merge: they take the translation of
+    their most similar paragraph, as a text change.
+    """
+
+    def test_reworded_join_takes_the_translation_of_its_most_similar_paragraph(self):
+        carries = self.plan(
+            [
+                self.new(
+                    "joined",
+                    "a",
+                    "Jede v Praze na dlouhy vylet. Zitra pujdeme do kina.",
+                )
+            ],
+            [
+                self.removed("one", "a", "Jede v Praze na vylet.", translation="T1"),
+                self.removed("two", "a", "Zitra pujdeme do kina.", translation="T2"),
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "joined",
+                    (Part("one", "Jede v Praze na vylet.", "T1"),),
+                    OUTDATED_KIND_TEXT,
+                )
+            ],
+        )
+
+    def test_an_edit_of_one_paragraph_still_takes_its_single_match(self):
+        carries = self.plan(
+            [self.new("new", "a", "Jede v Praze na dlouhy vylet.")],
+            [
+                self.removed("one", "a", "Jede v Praze na vylet.", translation="T1"),
+                self.removed("two", "a", "Zitra pujdeme do kina.", translation="T2"),
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "new",
+                    (Part("one", "Jede v Praze na vylet.", "T1"),),
+                    OUTDATED_KIND_TEXT,
+                )
+            ],
+        )
+
+
+class TestSplit(CarryTestCase):
+    """
+    One paragraph that became two: each new paragraph takes the part of the translation
+    that matches its part of the source, cut at a sentence boundary.
+    """
+
+    def test_paragraph_split_in_two_takes_the_matching_translation_sentences(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "first",
+                    (
+                        Part(
+                            "old",
+                            "Jede v Praze na vylet.",
+                            "Goes to Prague on the trip.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+                Carry(
+                    "second",
+                    (
+                        Part(
+                            "old",
+                            "Zitra pujdeme do kina.",
+                            "Tomorrow we go to the cinema.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+            ],
+        )
+
+    def test_split_in_three_takes_three_translation_parts(self):
+        carries = self.plan(
+            [
+                self.new("a", "a", "Jede v Praze na vylet."),
+                self.new("b", "a", "Zitra pujdeme do kina."),
+                self.new("c", "a", "Pak pujdeme domu."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina. Pak pujdeme domu.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema. Then we walk home.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [carry.parts[0].translation for carry in carries],
+            [
+                "Goes to Prague on the trip.",
+                "Tomorrow we go to the cinema.",
+                "Then we walk home.",
+            ],
+        )
+
+    def test_parts_in_other_blocks_take_their_translation_parts(self):
+        carries = self.plan(
+            [
+                self.new("a", "b", "Jede v Praze na vylet."),
+                self.new("b", "c", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [(carry.recipient_key, carry.parts[0].translation) for carry in carries],
+            [
+                ("a", "Goes to Prague on the trip."),
+                ("b", "Tomorrow we go to the cinema."),
+            ],
+        )
+
+    def test_one_part_only_carries_its_translation_sentences(self):
+        carries = self.plan(
+            [self.new("first", "a", "Jede v Praze na vylet.")],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "first",
+                    (
+                        Part(
+                            "old",
+                            "Jede v Praze na vylet.",
+                            "Goes to Prague on the trip.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                )
+            ],
+        )
+
+    def test_one_cut_out_leaves_the_donor_for_its_reworded_remainder(self):
+        source = "Jede v Praze na vylet. Zitra pujdeme do kina. Pak pujdeme domu pesky. Vecer si dame veceri."
+        translation = (
+            "Goes to Prague on the trip. Tomorrow we go to the cinema. "
+            "Then we walk home. In the evening we have dinner."
+        )
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet."),
+                self.new(
+                    "second",
+                    "a",
+                    "Zitra pujdeme do kina. Pak pujdeme domu pesky dlouhou cestou. Vecer si dame veceri.",
+                ),
+            ],
+            [self.removed("old", "a", source, translation=translation)],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "first",
+                    (
+                        Part(
+                            "old",
+                            "Jede v Praze na vylet.",
+                            "Goes to Prague on the trip.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+                Carry(
+                    "second",
+                    (Part("old", source, translation),),
+                    OUTDATED_KIND_TEXT,
+                ),
+            ],
+        )
+
+    def test_cut_refused_when_the_translation_moves_a_sentence_across_it(self):
+        # The translator joined the first two sentences and split the seventh in two, so
+        # the cut after the fourth sentence lands a whole sentence further on in the translation
+        carries = self.plan(
+            [
+                self.new(
+                    "first",
+                    "a",
+                    "We leave the house early. The train is always late. Our guide walks ahead. The river runs quite fast.",
+                ),
+                self.new(
+                    "second",
+                    "a",
+                    "Lunch is in the square. The castle opens at ten. The tower has many stairs. We come home after dark.",
+                ),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "We leave the house early. The train is always late. Our guide walks ahead. The river runs quite fast. "
+                    "Lunch is in the square. The castle opens at ten. The tower has many stairs. We come home after dark.",
+                    translation=(
+                        "We leave the house early and the train is always late, so we run. "
+                        "Our guide walks ahead. The river runs quite fast. Lunch is in the square. "
+                        "The castle opens at ten. The tower is tall. It has many stairs. "
+                        "We come home after dark."
+                    ),
+                )
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+    def test_cut_allowed_when_the_translation_keeps_the_sentences_one_to_one(self):
+        carries = self.plan(
+            [
+                self.new(
+                    "first",
+                    "a",
+                    "We leave the house early. The train is always late. Our guide walks ahead. The river runs quite fast.",
+                ),
+                self.new(
+                    "second",
+                    "a",
+                    "Lunch is in the square. The castle opens at ten. The tower has many stairs. We come home after dark.",
+                ),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "We leave the house early. The train is always late. Our guide walks ahead. The river runs quite fast. "
+                    "Lunch is in the square. The castle opens at ten. The tower has many stairs. We come home after dark.",
+                    translation=(
+                        "We go out early today. Our train is always late. The guide walks ahead of us. "
+                        "The river runs fast. Lunch is in the square. The castle opens at ten. "
+                        "The tower has many stairs. We come home late."
+                    ),
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [(carry.recipient_key, carry.parts[0].translation) for carry in carries],
+            [
+                (
+                    "first",
+                    "We go out early today. Our train is always late. The guide walks ahead of us. The river runs fast.",
+                ),
+                (
+                    "second",
+                    "Lunch is in the square. The castle opens at ten. The tower has many stairs. We come home late.",
+                ),
+            ],
+        )
+
+    def test_two_parts_are_not_carried_when_the_translation_has_other_sentence_counts(
+        self,
+    ):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema. Bye.",
+                )
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+    def test_two_parts_are_not_carried_when_a_cut_falls_at_disproportionate_lengths(
+        self,
+    ):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation=(
+                        "Goes to Prague on a very long trip full of many words and "
+                        "many more words in it. Tomorrow we go."
+                    ),
+                )
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+    def test_a_date_is_not_a_sentence_end(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Odjezd je 6. 10. 2026 rano."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Odjezd je 6. 10. 2026 rano. Zitra pujdeme do kina.",
+                    translation="We leave on 6 Oct 2026 in the morning. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [carry.parts[0].translation for carry in carries],
+            ["We leave on 6 Oct 2026 in the morning.", "Tomorrow we go to the cinema."],
+        )
+
+    def test_a_lowercase_word_after_a_period_is_not_a_sentence_end(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jdeme na vylet tj. pesky do hor."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jdeme na vylet tj. pesky do hor. Zitra pujdeme do kina.",
+                    translation="We walk, i.e. on foot to the hills. Tomorrow we go.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [carry.parts[0].translation for carry in carries],
+            ["We walk, i.e. on foot to the hills.", "Tomorrow we go."],
+        )
+
+    def test_a_cut_inside_a_bold_tag_is_not_allowed(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze <b>na vylet. Zitra</b> pujdeme do kina.",
+                    translation="Goes to Prague <b>on the trip. Tomorrow</b> we go.",
+                )
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+    def test_a_line_break_is_a_sentence_end(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet"),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet<br>Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip<br>Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [(carry.parts[0].source, carry.parts[0].translation) for carry in carries],
+            [
+                ("Jede v Praze na vylet", "Goes to Prague on the trip"),
+                ("Zitra pujdeme do kina.", "Tomorrow we go to the cinema."),
+            ],
+        )
+
+    def test_a_closing_quote_after_the_period_ends_the_sentence(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Rekl: \u201eJedeme do Prahy.\u201c"),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Rekl: \u201eJedeme do Prahy.\u201c Zitra pujdeme do kina.",
+                    translation="He said: \u201eWe go to Prague.\u201c Tomorrow we go.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [carry.parts[0].translation for carry in carries],
+            ["He said: \u201eWe go to Prague.\u201c", "Tomorrow we go."],
+        )
+
+    def test_a_closing_quote_set_apart_by_a_space_stays_with_its_sentence(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Rekl: \u201eJedeme do Prahy.\u201c"),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Rekl: \u201eJedeme do Prahy.\u201c Zitra pujdeme do kina.",
+                    translation=(
+                        "Il a dit : \u00ab Nous allons a Prague.\u00a0\u00bb "
+                        "Demain nous irons au cinema."
+                    ),
+                )
+            ],
+        )
+
+        self.assertEqual(
+            [carry.parts[0].translation for carry in carries],
+            [
+                "Il a dit : \u00ab Nous allons a Prague.\u00a0\u00bb",
+                "Demain nous irons au cinema.",
+            ],
+        )
+
+    def test_a_quote_opening_the_next_sentence_goes_with_it(self):
+        old = "Jedeme spolu do Prahy. \u201cZitra pujdeme do kina,\u201d rekl Petr."
+        first, second = old.split(". ", 1)
+        carries = self.plan(
+            [self.new("first", "a", first + "."), self.new("second", "a", second)],
+            [self.removed("old", "a", old, translation=old.upper())],
+        )
+
+        self.assertEqual(
+            [carry.parts[0].translation for carry in carries],
+            [first.upper() + ".", second.upper()],
+        )
+
+    def test_a_name_inside_an_unrelated_sentence_is_no_part(self):
+        carries = self.plan(
+            [self.new("name", "a", "Jan Novak Petr")],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Vcera jsme dlouho mluvili o planech a potkali Jan Novak Petr dnes rano. Zitra pujdeme.",
+                    translation=(
+                        "We talked about plans and met Jan Novak Petr this morning. "
+                        "Tomorrow we go."
+                    ),
+                )
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+    def test_kept_original_split_is_carried_as_original_text_without_cut_checks(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Petr Novak prijde."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Petr Novak prijde. Zitra pujdeme do kina.",
+                    translation="Petr Novak prijde. Zitra pujdeme do kina.",
+                    original=True,
+                )
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "first",
+                    (Part("old", "Petr Novak prijde.", "Petr Novak prijde."),),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+                Carry(
+                    "second",
+                    (Part("old", "Zitra pujdeme do kina.", "Zitra pujdeme do kina."),),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+            ],
+        )
+
+    def test_one_part_that_cannot_be_cut_is_left_to_the_later_tiers(self):
+        carries = self.plan(
+            [self.new("first", "a", "Jede v Praze na vylet.")],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague. On the trip. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "first",
+                    (
+                        Part(
+                            "old",
+                            "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                            "Goes to Prague. On the trip. Tomorrow we go to the cinema.",
+                        ),
+                    ),
+                    OUTDATED_KIND_TEXT,
+                )
+            ],
+        )
+
+    def test_overlapping_sentence_runs_are_not_both_parts(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet. Zitra pujdeme do kina."),
+                self.new("second", "a", "Zitra pujdeme do kina. Pak pujdeme domu."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina. Pak pujdeme domu.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema. Then we walk home.",
+                )
+            ],
+        )
+
+        source = "Jede v Praze na vylet. Zitra pujdeme do kina. Pak pujdeme domu."
+        translation = "Goes to Prague on the trip. Tomorrow we go to the cinema. Then we walk home."
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "first",
+                    (
+                        Part(
+                            "old",
+                            "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                            "Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+                Carry(
+                    "second", (Part("old", source, translation),), OUTDATED_KIND_TEXT
+                ),
+            ],
+        )
+
+    def test_an_uncuttable_split_keeps_its_donor_out_of_the_later_tiers(self):
+        carries = self.plan(
+            [
+                self.new("first", "a", "Jede v Praze na vylet."),
+                self.new("second", "a", "Zitra pujdeme do kina."),
+                self.new("similar", "a", "Jede v Praze na vylet a zpet."),
+            ],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague. On the trip. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+    def test_the_whole_paragraph_is_no_part_of_itself(self):
+        carries = self.plan(
+            [self.new("whole", "a", "Jede v Praze na vylet. Zitra pujdeme do kina!")],
+            [
+                self.removed(
+                    "old",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                )
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "whole",
+                    (
+                        Part(
+                            "old",
+                            "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                            "Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                        ),
+                    ),
+                    OUTDATED_KIND_TEXT,
+                )
+            ],
+        )
+
+
+class TestRepeatedParagraphs(CarryTestCase):
+    """
+    Two blocks holding the same paragraphs, each with its own translation, changed in one
+    sync: each block's new paragraph takes its own block's translation.
+    """
+
+    def test_merges_of_repeated_paragraphs_take_their_own_blocks_translations(self):
+        carries = self.plan(
+            [
+                self.new("joined-a", "a", "Jede v Praze. Na vylet jdeme."),
+                self.new("joined-b", "b", "Jede v Praze. Na vylet jdeme."),
+            ],
+            [
+                self.removed("b1", "b", "Jede v Praze.", translation="B1"),
+                self.removed("b2", "b", "Na vylet jdeme.", translation="B2"),
+                self.removed("a1", "a", "Jede v Praze.", translation="A1"),
+                self.removed("a2", "a", "Na vylet jdeme.", translation="A2"),
+            ],
+        )
+
+        self.assertEqual(
+            carries,
+            [
+                Carry(
+                    "joined-a",
+                    (
+                        Part("a1", "Jede v Praze.", "A1"),
+                        Part("a2", "Na vylet jdeme.", "A2"),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+                Carry(
+                    "joined-b",
+                    (
+                        Part("b1", "Jede v Praze.", "B1"),
+                        Part("b2", "Na vylet jdeme.", "B2"),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+            ],
+        )
+
+    def test_splits_of_repeated_paragraphs_take_their_own_blocks_translations(self):
+        carries = self.plan(
+            [
+                self.new("part-a", "a", "Jede v Praze na vylet."),
+                self.new("part-b", "b", "Jede v Praze na vylet."),
+            ],
+            [
+                self.removed(
+                    "old-b",
+                    "b",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Off to Prague for the trip. Tomorrow we go to the cinema.",
+                ),
+                self.removed(
+                    "old-a",
+                    "a",
+                    "Jede v Praze na vylet. Zitra pujdeme do kina.",
+                    translation="Goes to Prague on the trip. Tomorrow we go to the cinema.",
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            {carry.recipient_key: carry for carry in carries},
+            {
+                "part-a": Carry(
+                    "part-a",
+                    (
+                        Part(
+                            "old-a",
+                            "Jede v Praze na vylet.",
+                            "Goes to Prague on the trip.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+                "part-b": Carry(
+                    "part-b",
+                    (
+                        Part(
+                            "old-b",
+                            "Jede v Praze na vylet.",
+                            "Off to Prague for the trip.",
+                        ),
+                    ),
+                    OUTDATED_KIND_FORMATTING,
+                ),
+            },
+        )
+
+    def test_repeated_paragraphs_in_many_blocks_do_not_multiply_the_search(self):
+        paragraphs = [
+            "Jede v Praze.",
+            "Na vylet jdeme.",
+            "Zitra pujdeme do kina.",
+            "Pak pujdeme domu.",
+        ]
+        blocks = [f"b{number}" for number in range(30)]
+        carries = self.plan(
+            [
+                self.new(f"joined-{block}", block, " ".join(paragraphs) + " Hned.")
+                for block in blocks
+            ],
+            [
+                self.removed(f"{block}-{number}", block, text, translation=f"T{number}")
+                for block in blocks
+                for number, text in enumerate(paragraphs)
+            ],
+        )
+
+        self.assertEqual(carries, [])
+
+
+class TestEarlierTranslations(SimpleTestCase):
+    PARAGRAPH = "The first sentence is here. The second sentence is here."
+    SECOND = "The second sentence is here."
+
+    def donor(self, key, data, context_key=1, updated_at=1):
+        return Orphan(key, context_key, data, f"Translation of {key}.", updated_at)
+
+    def hints(self, strings, donors):
+        return {
+            key: donor.key
+            for key, donor in earlier_translations(strings, donors).items()
+        }
+
+    def test_part_of_a_split_paragraph_gets_the_paragraph_translation(self):
+        donor = self.donor("old", self.PARAGRAPH)
+
+        hints = self.hints([Untranslated("new", 1, self.SECOND)], [donor])
+
+        self.assertEqual(hints, {"new": "old"})
+
+    def test_donor_of_the_same_block_is_preferred(self):
+        other = self.donor("other", self.PARAGRAPH, context_key=2, updated_at=9)
+        own = self.donor("own", self.PARAGRAPH, context_key=1, updated_at=1)
+
+        hints = self.hints([Untranslated("new", 1, self.SECOND)], [other, own])
+
+        self.assertEqual(hints, {"new": "own"})
+
+    def test_most_recently_updated_donor_is_preferred(self):
+        older = self.donor("older", self.PARAGRAPH, context_key=2, updated_at=1)
+        newer = self.donor("newer", self.PARAGRAPH, context_key=2, updated_at=9)
+
+        hints = self.hints([Untranslated("new", 1, self.SECOND)], [older, newer])
+
+        self.assertEqual(hints, {"new": "newer"})
+
+    def test_whole_paragraph_gets_no_hint(self):
+        donor = self.donor("old", self.PARAGRAPH)
+
+        hints = self.hints([Untranslated("new", 1, self.PARAGRAPH)], [donor])
+
+        self.assertEqual(hints, {})
+
+    def test_unrelated_text_gets_no_hint(self):
+        donor = self.donor("old", self.PARAGRAPH)
+
+        hints = self.hints(
+            [Untranslated("new", 1, "Something else entirely is said here.")],
+            [donor],
+        )
+
+        self.assertEqual(hints, {})
+
+    def test_short_string_gets_no_hint(self):
+        donor = self.donor("old", "Yes. The second sentence is here.")
+
+        hints = self.hints([Untranslated("new", 1, "Yes.")], [donor])
+
+        self.assertEqual(hints, {})

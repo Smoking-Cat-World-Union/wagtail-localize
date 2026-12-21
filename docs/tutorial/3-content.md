@@ -155,6 +155,8 @@ broken down into smaller segments to make it easier for translators to translate
 
 Strings that should stay in the source language, such as names, venues or slugs, can be marked "Translation not needed" on the string itself, or for every string still missing a translation with "Translation not needed for the rest" at the top of the editor. Such a string counts as translated; "Undo" removes the mark. If its source text changes, the mark follows the new text when the change is in spacing or formatting, or when the text was moved unchanged to another block.
 
+When a paragraph was split and its translation could not be cut, each new part shows the old translation of the whole paragraph as an earlier translation; "Start from this translation" opens the editor with it, and nothing is saved until you save.
+
 String segments can be individually translated through this UI, by downloading/uploading PO files (using the buttons at
 the top of the editor), using a [machine translation service](/how-to/integrations/machine-translation) or an
 [external translation tool](/how-to/integrations/pontoon).

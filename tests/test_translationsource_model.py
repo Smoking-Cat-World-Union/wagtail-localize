@@ -26,6 +26,7 @@ from wagtail_localize.models import (
     TranslationContext,
     TranslationSource,
 )
+from wagtail_localize.outdated import source_diff
 from wagtail_localize.segments import RelatedObjectSegmentValue
 from wagtail_localize.strings import StringValue
 
@@ -1322,10 +1323,10 @@ class TestSyncWouldChange(TestCase):
         self.assertTrue(self.source.sync_would_change())
 
 
-class TestCarryOverAcrossBlocks(TestCase):
+class StreamBlocksTestCase(TestCase):
     """
-    Text that moves, duplicates or changes between the blocks of one StreamField keeps
-    its translation: the refresh matches the whole object, not one block at a time.
+    A page whose StreamField holds rich text blocks, translated into French, with helpers to
+    replace the blocks and to translate or find a block's string.
     """
 
     def setUp(self):
@@ -1333,8 +1334,6 @@ class TestCarryOverAcrossBlocks(TestCase):
         self.page = create_test_page(title="Test page", slug="test-page")
         self.source, created = TranslationSource.get_or_create_from_instance(self.page)
         Translation.objects.create(source=self.source, target_locale=self.fr_locale)
-        self.set_blocks([("a", "<p>Jede v Praze na vylet</p>")])
-        self.translate("a", "Jede v Praze na vylet", "Goes to Prague on a trip")
 
     def set_blocks(self, blocks):
         """Replaces the StreamField with rich text blocks given as (block id, html)."""
@@ -1365,6 +1364,30 @@ class TestCarryOverAcrossBlocks(TestCase):
         return StringTranslation.objects.get(
             context__path=f"test_streamfield.{block_id}", locale=self.fr_locale
         )
+
+    def keep_original(self, block_id, source_data):
+        return StringTranslation.objects.create(
+            translation_of=String.objects.get(data=source_data),
+            context=TranslationContext.objects.get(
+                object_id=self.page.translation_key,
+                path=f"test_streamfield.{block_id}",
+            ),
+            locale=self.fr_locale,
+            data=source_data,
+            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
+        )
+
+
+class TestCarryOverAcrossBlocks(StreamBlocksTestCase):
+    """
+    Text that moves, duplicates or changes between the blocks of one StreamField keeps
+    its translation: the refresh matches the whole object, not one block at a time.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.set_blocks([("a", "<p>Jede v Praze na vylet</p>")])
+        self.translate("a", "Jede v Praze na vylet", "Goes to Prague on a trip")
 
     def test_text_moved_to_another_block_keeps_its_translation_unmarked(self):
         self.set_blocks([("b", "<p>Jede v Praze na vylet</p>")])
@@ -1601,7 +1624,7 @@ class TestCarryOverAcrossBlocks(TestCase):
         self.assertFalse(self.source.source_published_since_sync())
 
 
-class TestKeptOriginalOnSourceChange(TestCase):
+class TestKeptOriginalOnSourceChange(StreamBlocksTestCase):
     """
     A string kept in the source language follows its text only through the exact tiers:
     spacing, formatting and a move. Reworded text is left for a translator.
@@ -1622,31 +1645,6 @@ class TestKeptOriginalOnSourceChange(TestCase):
         Translation.objects.create(source=self.source, target_locale=self.fr_locale)
         self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
         self.keep_original("a", self.LONG_OLD)
-
-    def set_blocks(self, blocks):
-        """Replaces the StreamField with rich text blocks given as (block id, html)."""
-        self.page.test_streamfield = StreamValue(
-            TestPage.test_streamfield.field.stream_block,
-            [
-                {"id": block_id, "type": "test_richtextblock", "value": html}
-                for block_id, html in blocks
-            ],
-            is_lazy=True,
-        )
-        self.page.save_revision().publish()
-        self.source.update_from_db()
-
-    def keep_original(self, block_id, source_data):
-        return StringTranslation.objects.create(
-            translation_of=String.objects.get(data=source_data),
-            context=TranslationContext.objects.get(
-                object_id=self.page.translation_key,
-                path=f"test_streamfield.{block_id}",
-            ),
-            locale=self.fr_locale,
-            data=source_data,
-            translation_type=StringTranslation.TRANSLATION_TYPE_ORIGINAL,
-        )
 
     def carried_into(self, block_id, source_data):
         """The row of the new source text."""
@@ -1883,3 +1881,266 @@ class TestKeptOriginalOnSourceChange(TestCase):
                 translation_of__data=new_source, locale=self.fr_locale
             ).exists()
         )
+
+
+class TestCarryOverOfMergedAndSplitText(StreamBlocksTestCase):
+    """
+    Paragraphs that were joined into one, or one paragraph that was split, keep their
+    translations: the new paragraph gets the translated text of the old ones.
+    """
+
+    def carried_for(self, source_data):
+        return StringTranslation.objects.get(
+            translation_of__data=source_data, locale=self.fr_locale
+        )
+
+    def test_two_paragraphs_joined_into_one_keep_both_translations(self):
+        self.set_blocks([("a", "<p>Jede v Praze.</p><p>Na vylet jdeme.</p>")])
+        self.translate("a", "Jede v Praze.", "Goes to Prague.")
+        self.translate("a", "Na vylet jdeme.", "We walk on the trip.")
+
+        self.set_blocks([("a", "<p>Jede v Praze. Na vylet jdeme.</p>")])
+
+        carried = self.carried_for("Jede v Praze. Na vylet jdeme.")
+        self.assertEqual(carried.data, "Goes to Prague. We walk on the trip.")
+        self.assertEqual(carried.outdated_kind, "formatting")
+        self.assertEqual(carried.outdated_from.data, "Jede v Praze. Na vylet jdeme.")
+
+    def test_source_diff_of_a_pure_merge_has_no_added_or_removed_piece(self):
+        self.set_blocks([("a", "<p>Jede v Praze.</p><p>Na vylet jdeme.</p>")])
+        self.translate("a", "Jede v Praze.", "Goes to Prague.")
+        self.translate("a", "Na vylet jdeme.", "We walk on the trip.")
+        self.set_blocks([("a", "<p>Jede v Praze. Na vylet jdeme.</p>")])
+
+        carried = self.carried_for("Jede v Praze. Na vylet jdeme.")
+        kinds = {
+            kind
+            for kind, _text in source_diff(
+                carried.outdated_from.data, carried.translation_of.data
+            )
+        }
+        self.assertEqual(kinds, {"same"})
+
+    def test_source_diff_of_a_split_has_no_added_or_removed_piece(self):
+        self.set_blocks([("a", "<p>Jede v Praze na vylet. Zitra pujdeme do kina.</p>")])
+        self.translate(
+            "a",
+            "Jede v Praze na vylet. Zitra pujdeme do kina.",
+            "Goes to Prague on the trip. Tomorrow we go to the cinema.",
+        )
+        self.set_blocks(
+            [("a", "<p>Jede v Praze na vylet.</p><p>Zitra pujdeme do kina.</p>")]
+        )
+
+        carried = self.carried_for("Zitra pujdeme do kina.")
+        kinds = {
+            kind
+            for kind, _text in source_diff(
+                carried.outdated_from.data, carried.translation_of.data
+            )
+        }
+        self.assertEqual(kinds, {"same"})
+
+    def test_merged_links_of_both_parts_are_renumbered_to_their_own_targets(self):
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede do <a href="https://example.com/a">Prahy</a>.</p>'
+                    '<p>Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+        self.translate(
+            "a", 'Jede do <a id="a1">Prahy</a>.', 'Go to <a id="a1">Prague</a>.'
+        )
+        self.translate(
+            "a", 'Vrat se <a id="a1">domu</a>.', 'Come back <a id="a1">home</a>.'
+        )
+
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede do <a href="https://example.com/a">Prahy</a>. '
+                    'Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+
+        carried = self.carried_for(
+            'Jede do <a id="a1">Prahy</a>. Vrat se <a id="a2">domu</a>.'
+        )
+        self.assertEqual(
+            carried.data, 'Go to <a id="a1">Prague</a>. Come back <a id="a2">home</a>.'
+        )
+        self.assertFalse(carried.has_error)
+
+    def test_parts_linking_the_same_target_take_different_new_links(self):
+        target = 'href="https://example.com/a"'
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    f"<p>Jede do <a {target}>Prahy</a>.</p><p>Vrat se <a {target}>domu</a>.</p>",
+                )
+            ]
+        )
+        self.translate(
+            "a", 'Jede do <a id="a1">Prahy</a>.', 'Go to <a id="a1">Prague</a>.'
+        )
+        self.translate(
+            "a", 'Vrat se <a id="a1">domu</a>.', 'Come back <a id="a1">home</a>.'
+        )
+
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    f"<p>Jede do <a {target}>Prahy</a>. Vrat se <a {target}>domu</a>.</p>",
+                )
+            ]
+        )
+
+        carried = self.carried_for(
+            'Jede do <a id="a1">Prahy</a>. Vrat se <a id="a2">domu</a>.'
+        )
+        self.assertEqual(
+            carried.data, 'Go to <a id="a1">Prague</a>. Come back <a id="a2">home</a>.'
+        )
+
+    def test_split_part_with_a_link_gets_its_link_renumbered(self):
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede <a href="https://example.com/a">v Praze</a> na vylet. '
+                    'Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+        self.translate(
+            "a",
+            'Jede <a id="a1">v Praze</a> na vylet. Vrat se <a id="a2">domu</a>.',
+            'Goes <a id="a1">to Prague</a> on the trip. Come back <a id="a2">home</a>.',
+        )
+
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede <a href="https://example.com/a">v Praze</a> na vylet.</p>'
+                    '<p>Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+
+        carried = self.carried_for('Vrat se <a id="a1">domu</a>.')
+        self.assertEqual(carried.data, 'Come back <a id="a1">home</a>.')
+        self.assertFalse(carried.has_error)
+
+    def test_merge_and_revert_leaves_the_original_rows_unmarked(self):
+        self.set_blocks([("a", "<p>Jede v Praze.</p><p>Na vylet jdeme.</p>")])
+        self.translate("a", "Jede v Praze.", "Goes to Prague.")
+        self.translate("a", "Na vylet jdeme.", "We walk on the trip.")
+        self.set_blocks([("a", "<p>Jede v Praze. Na vylet jdeme.</p>")])
+
+        self.set_blocks([("a", "<p>Jede v Praze.</p><p>Na vylet jdeme.</p>")])
+
+        for source_data, translation in [
+            ("Jede v Praze.", "Goes to Prague."),
+            ("Na vylet jdeme.", "We walk on the trip."),
+        ]:
+            original = self.carried_for(source_data)
+            self.assertEqual(original.data, translation)
+            self.assertEqual(original.outdated_kind, "")
+
+    def test_kept_original_paragraph_split_in_two_stays_kept(self):
+        self.set_blocks([("a", "<p>Petr Novak prijde. Zitra pujdeme do kina.</p>")])
+        self.keep_original("a", "Petr Novak prijde. Zitra pujdeme do kina.")
+
+        self.set_blocks(
+            [("a", "<p>Petr Novak prijde.</p><p>Zitra pujdeme do kina.</p>")]
+        )
+
+        for source_data in ["Petr Novak prijde.", "Zitra pujdeme do kina."]:
+            carried = self.carried_for(source_data)
+            self.assertEqual(carried.translation_type, "original")
+            self.assertEqual(carried.data, source_data)
+            self.assertEqual(carried.outdated_kind, "")
+
+    def test_source_diff_of_a_merge_of_linked_paragraphs_has_no_added_or_removed_piece(
+        self,
+    ):
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede do <a href="https://example.com/a">Prahy</a>.</p>'
+                    '<p>Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+        self.translate(
+            "a", 'Jede do <a id="a1">Prahy</a>.', 'Go to <a id="a1">Prague</a>.'
+        )
+        self.translate(
+            "a", 'Vrat se <a id="a1">domu</a>.', 'Come back <a id="a1">home</a>.'
+        )
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede do <a href="https://example.com/a">Prahy</a>. '
+                    'Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+
+        carried = self.carried_for(
+            'Jede do <a id="a1">Prahy</a>. Vrat se <a id="a2">domu</a>.'
+        )
+        kinds = {
+            kind
+            for kind, _text in source_diff(
+                carried.outdated_from.data, carried.translation_of.data
+            )
+        }
+        self.assertEqual(kinds, {"same"})
+
+    def test_source_diff_of_a_split_second_part_with_a_link_has_no_added_or_removed_piece(
+        self,
+    ):
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede do <a href="https://example.com/a">Prahy</a>. '
+                    'Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+        self.translate(
+            "a",
+            'Jede do <a id="a1">Prahy</a>. Vrat se <a id="a2">domu</a>.',
+            'Go to <a id="a1">Prague</a>. Come back <a id="a2">home</a>.',
+        )
+        self.set_blocks(
+            [
+                (
+                    "a",
+                    '<p>Jede do <a href="https://example.com/a">Prahy</a>.</p>'
+                    '<p>Vrat se <a href="https://example.com/b">domu</a>.</p>',
+                )
+            ]
+        )
+
+        carried = self.carried_for('Vrat se <a id="a1">domu</a>.')
+        self.assertEqual(carried.data, 'Come back <a id="a1">home</a>.')
+        kinds = {
+            kind
+            for kind, _text in source_diff(
+                carried.outdated_from.data, carried.translation_of.data
+            )
+        }
+        self.assertEqual(kinds, {"same"})

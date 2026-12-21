@@ -67,6 +67,7 @@ from .outdated import (
     SPACING,
     plan_carry_over,
     remap_links,
+    unused_links,
 )
 from .segments import (
     OverridableSegmentValue,
@@ -624,23 +625,25 @@ class TranslationSource(models.Model):
 
     def carry_over_translations(self, stale_attrs, previous_strings):
         """
-        Reuses the translations of sentences that were edited, moved or duplicated.
+        Reuses the translations of sentences that were edited, moved, duplicated, joined or split.
 
         A `StringTranslation` belongs to one exact `String` in one context (block path),
         so an edit, a cut and paste into another block, or a duplicated block leaves the
         new (context, string) without a translation while the old one is orphaned. For
         every target locale that has a `Translation` of this source, the whole object is
         matched at once (`outdated.plan_carry_over`): exact text first, from any block,
-        then formatting only, then a fuzzy match within the same block, then a fuzzy
-        match for text that moved and was reworded between two syncs. Each untranslated
-        string gets a copy of its donor's translation, flagged as outdated unless the
-        change was whitespace only. The donor is left alone, so that reverting the source
-        finds it again.
+        then formatting only, then paragraphs joined into one or one paragraph split into
+        several (see `restructured`), then a fuzzy match within the same block,
+        then a fuzzy match for text that moved and was reworded between two syncs. Each
+        untranslated string gets a copy of its donor's translation, for a merge the
+        translations of its parts joined, for a split the matching piece. It is flagged as
+        outdated unless the change was whitespace only. The donors are left alone, so that
+        reverting the source finds them again.
 
-        A kept original (`TRANSLATION_TYPE_ORIGINAL`) is only carried over by the exact
-        tiers, and its copy is the new source text, unmarked. Its own row is deleted once
-        its string has left the source: it holds no work to find again, and it would come
-        back with a reverted edit after the user undid the mark.
+        A kept original (`TRANSLATION_TYPE_ORIGINAL`) is carried over by the exact tiers and
+        by a split, as itself: its copy is the new source text, unmarked. The row of a kept
+        original is deleted once its string has left the source: it holds no work to find
+        again, and it would come back with a reverted edit after the user undid the mark.
 
         `stale_attrs` maps (context id, string id) to the link attributes of the segments
         that were just deleted; see `outdated.remap_links`. `previous_strings` lists
@@ -752,6 +755,7 @@ class TranslationSource(models.Model):
                     bool(row.outdated_kind),
                     row.translation_type == StringTranslation.TRANSLATION_TYPE_ORIGINAL,
                     row.updated_at,
+                    row.data,
                 )
             )
 
@@ -760,7 +764,7 @@ class TranslationSource(models.Model):
         self._delete_gone_originals(locale_id, segments)
 
         donor_rows_by_id = {row.id: row for row in donor_rows}
-        for recipient_key, donor_id, kind in plan_carry_over(
+        for carry in plan_carry_over(
             recipients=recipients,
             donors=donors,
             kept=kept,
@@ -768,51 +772,130 @@ class TranslationSource(models.Model):
             threshold=threshold,
             cross_block_threshold=cross_block_threshold,
         ):
-            context_id, string_id = recipient_key
-            donor = donor_rows_by_id[donor_id]
-            segment = segments[recipient_key]
-            if donor.translation_type == StringTranslation.TRANSLATION_TYPE_ORIGINAL:
-                # A kept original is the source text itself, so the copy is the new source
-                # text, unmarked: there is no old translation whose links need remapping
-                data = segment.string.data
-                outdated_kind, outdated_from = StringTranslation.OUTDATED_NONE, None
-            else:
-                donor_key = (donor.context_id, donor.translation_of_id)
-                if donor_key in segments:
-                    old_attrs = current_attrs[donor_key]
-                else:
-                    old_attrs = stale_attrs.get(donor_key)
-
-                data = remap_links(
-                    translation=donor.data,
-                    old_source=donor.translation_of.data,
-                    new_source=segment.string.data,
-                    old_attrs=old_attrs,
-                    new_attrs=current_attrs[recipient_key],
-                )
-                # A row that fails validation is saved as an error, which hides it and blocks
-                # its slot for good, so a carry the new links cannot take is skipped instead.
-                try:
-                    validate_translation_links(segment.string.data, data)
-                except ValueError:
-                    continue
-
-                outdated_kind, outdated_from = self._outdated_mark(donor, kind)
-            # get_or_create, not bulk_create: it runs save() (the error check, and the
-            # title to draft_title signal), and it tolerates a concurrent sync.
-            StringTranslation.objects.get_or_create(
-                translation_of_id=string_id,
+            self._carry_row(
                 locale_id=locale_id,
-                context_id=context_id,
-                defaults={
-                    "data": data,
-                    "translation_type": donor.translation_type,
-                    "tool_name": donor.tool_name,
-                    "last_translated_by": donor.last_translated_by,
-                    "outdated_kind": outdated_kind,
-                    "outdated_from": outdated_from,
-                },
+                carry=carry,
+                segments=segments,
+                current_attrs=current_attrs,
+                stale_attrs=stale_attrs,
+                donor_rows_by_id=donor_rows_by_id,
             )
+
+    def _carry_row(
+        self,
+        locale_id,
+        carry,
+        segments,
+        current_attrs,
+        stale_attrs,
+        donor_rows_by_id,
+    ):
+        """Creates the carried-over row of one `Carry` (see `carry_over_translations`)."""
+        context_id, string_id = carry.recipient_key
+        segment = segments[carry.recipient_key]
+        new_source = segment.string.data
+        rows = [donor_rows_by_id[part.donor_key] for part in carry.parts]
+        types = {row.translation_type for row in rows}
+
+        # A kept original is only ever the single part of its carry
+        if types == {StringTranslation.TRANSLATION_TYPE_ORIGINAL}:
+            # A kept original is the source text itself, so the copy is the new source text,
+            # unmarked: there is no old translation whose links need remapping
+            data = new_source
+            outdated_kind, outdated_from = StringTranslation.OUTDATED_NONE, None
+            translation_type = StringTranslation.TRANSLATION_TYPE_ORIGINAL
+            tool_name = rows[0].tool_name
+            last_translated_by = rows[0].last_translated_by
+        else:
+            data, old_source = self._carried_texts(
+                carry, rows, segments, current_attrs, stale_attrs
+            )
+            # A row that fails validation is saved as an error, which hides it and blocks
+            # its slot for good, so a carry the new links cannot take is skipped instead.
+            try:
+                validate_translation_links(new_source, data)
+            except ValueError:
+                return
+            outdated_kind, outdated_from = self._carry_mark(carry, rows, old_source)
+            translation_type = (
+                StringTranslation.TRANSLATION_TYPE_MANUAL
+                if StringTranslation.TRANSLATION_TYPE_MANUAL in types
+                else StringTranslation.TRANSLATION_TYPE_MACHINE
+            )
+            tool_names = {row.tool_name for row in rows}
+            tool_name = tool_names.pop() if len(tool_names) == 1 else ""
+            last_translated_by = rows[0].last_translated_by
+
+        # get_or_create, not bulk_create: it runs save() (the error check, and the
+        # title to draft_title signal), and it tolerates a concurrent sync.
+        StringTranslation.objects.get_or_create(
+            translation_of_id=string_id,
+            locale_id=locale_id,
+            context_id=context_id,
+            defaults={
+                "data": data,
+                "translation_type": translation_type,
+                "tool_name": tool_name,
+                "last_translated_by": last_translated_by,
+                "outdated_kind": outdated_kind,
+                "outdated_from": outdated_from,
+            },
+        )
+
+    def _carried_texts(self, carry, rows, segments, current_attrs, stale_attrs):
+        """
+        The translation of the new string, and the old source text it was written for: the
+        parts' translations and old sources, each joined by a space.
+
+        Their links are remapped to the new string's links, and each new link serves one part
+        only: the pool of new links shrinks as the parts take them. A part's old source takes
+        the links of the same pool state as its translation, so both name the same links.
+        """
+        recipient_key = carry.recipient_key
+        new_source = segments[recipient_key].string.data
+        pool = current_attrs[recipient_key]
+        translations = []
+        old_sources = []
+        for part, row in zip(carry.parts, rows, strict=True):
+            donor_key = (row.context_id, row.translation_of_id)
+            if donor_key in segments:
+                old_attrs = current_attrs[donor_key]
+            else:
+                old_attrs = stale_attrs.get(donor_key)
+            translation = remap_links(
+                translation=part.translation,
+                old_source=part.source,
+                new_source=new_source,
+                old_attrs=old_attrs,
+                new_attrs=pool,
+            )
+            old_sources.append(
+                remap_links(
+                    translation=part.source,
+                    old_source=part.source,
+                    new_source=new_source,
+                    old_attrs=old_attrs,
+                    new_attrs=pool,
+                )
+            )
+            pool = unused_links(pool, translation)
+            translations.append(translation)
+        return " ".join(translations), " ".join(old_sources)
+
+    def _carry_mark(self, carry, rows, old_source):
+        """
+        The (outdated_kind, outdated_from) of a carried row.
+
+        One donor whole keeps its own mark (see `_outdated_mark`). A merge or a split points
+        at a string holding the old source text its translation was written for, with its
+        links renumbered to the new string (see `_carried_texts`).
+        """
+        if (
+            len(carry.parts) == 1
+            and carry.parts[0].source == rows[0].translation_of.data
+        ):
+            return self._outdated_mark(rows[0], carry.kind)
+        return carry.kind, String.from_value(self.locale, StringValue(old_source))
 
     @staticmethod
     def _outdated_mark(orphan, kind):
@@ -1990,7 +2073,10 @@ class StringTranslation(models.Model):
             error is tored here. Note that this only makes sense if the context is not null.
         outdated_kind (CharField): Blank when the translation matches its source string. 'formatting' or 'text' when the
             translation was carried over from an earlier version of the source string (see `outdated.py`).
-        outdated_from (ForeignKey to String): The earlier source string that this translation was written for.
+        outdated_from (ForeignKey to String): The earlier source string that this translation
+            was written for: the old paragraph, the old paragraphs joined by a space when a
+            merge put them together, or the old piece of a paragraph that a split cut, with
+            its links renumbered to the new string.
             Only set together with `outdated_kind`.
     """
 
