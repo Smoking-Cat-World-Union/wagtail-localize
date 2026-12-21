@@ -1381,6 +1381,125 @@ class TestCarryOverAcrossBlocks(TestCase):
         self.assertEqual(carried.outdated_kind, "formatting")
         self.assertEqual(carried.outdated_from.data, "Jede v Praze na vylet")
 
+    LONG_OLD = (
+        "Prvni odstavec popisuje dnesni vylet do hor kolem Prahy a pripomina vsem "
+        "hracum, aby si s sebou vzali svacinu a dobrou naladu na celou cestu"
+    )
+    LONG_NEW = LONG_OLD.replace("dnesni", "zitrejsi")
+    LONG_TRANSLATION = "The first paragraph describes a trip"
+
+    def move_and_edit_long_paragraph(self):
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+        self.translate("a", self.LONG_OLD, self.LONG_TRANSLATION)
+        self.set_blocks([("b", f"<p>{self.LONG_NEW}</p>")])
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=0.8)
+    def test_text_moved_and_reworded_before_a_sync_is_marked_text(self):
+        self.move_and_edit_long_paragraph()
+
+        carried = self.in_block("b")
+        self.assertEqual(carried.data, self.LONG_TRANSLATION)
+        self.assertEqual(carried.outdated_kind, "text")
+        self.assertEqual(carried.outdated_from.data, self.LONG_OLD)
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=1.0)
+    def test_cross_block_threshold_setting_decides_what_counts_as_moved(self):
+        self.move_and_edit_long_paragraph()
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                context__path="test_streamfield.b", locale=self.fr_locale
+            ).exists()
+        )
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=0.8)
+    def test_reverting_a_move_finds_the_original_translation_unmarked(self):
+        self.move_and_edit_long_paragraph()
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+
+        original = StringTranslation.objects.get(
+            translation_of__data=self.LONG_OLD, locale=self.fr_locale
+        )
+        self.assertEqual(original.context.path, "test_streamfield.a")
+        self.assertEqual(original.data, self.LONG_TRANSLATION)
+        self.assertEqual(original.outdated_kind, "")
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=0.8)
+    def test_edited_duplicate_gets_nothing_even_when_the_original_is_reverted(self):
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+        self.translate("a", self.LONG_OLD, self.LONG_TRANSLATION)
+        self.set_blocks([("a", f"<p>{self.LONG_NEW}</p>")])
+        self.set_blocks(
+            [
+                ("a", f"<p>{self.LONG_OLD}</p>"),
+                ("b", f"<p>{self.LONG_NEW} zpatky</p>"),
+            ]
+        )
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                context__path="test_streamfield.b", locale=self.fr_locale
+            ).exists()
+        )
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=0.8)
+    def test_untranslated_duplicate_gets_nothing_once_the_original_is_deleted(self):
+        original = ("a", f"<p>{self.LONG_OLD}</p>")
+        self.set_blocks([original])
+        self.translate("a", self.LONG_OLD, self.LONG_TRANSLATION)
+        self.set_blocks([original, ("b", f"<p>{self.LONG_NEW}</p>")])
+        self.set_blocks([("b", f"<p>{self.LONG_NEW} zpatky</p>")])
+
+        self.assertFalse(
+            StringTranslation.objects.filter(
+                context__path="test_streamfield.b", locale=self.fr_locale
+            ).exists()
+        )
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=0.8)
+    def test_link_in_moved_and_reworded_text_follows_its_target(self):
+        first = '<a href="https://example.com/a">odkaz</a>'
+        second = '<a href="https://example.com/b">druhy</a>'
+        self.set_blocks([("a", f"<p>{self.LONG_OLD} {first} a {second}</p>")])
+        self.translate(
+            "a",
+            f'{self.LONG_OLD} <a id="a1">odkaz</a> a <a id="a2">druhy</a>',
+            'A trip <a id="a1">link</a> and <a id="a2">second</a>',
+        )
+
+        self.set_blocks([("b", f"<p>{self.LONG_NEW} odkaz a {second}</p>")])
+
+        carried = self.in_block("b")
+        self.assertEqual(carried.data, 'A trip link and <a id="a1">second</a>')
+        self.assertFalse(carried.has_error)
+
+    @override_settings(WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD=0.8)
+    def test_every_target_locale_gets_its_own_translation_of_moved_text(self):
+        de_locale = Locale.objects.create(language_code="de")
+        Translation.objects.create(source=self.source, target_locale=de_locale)
+        self.set_blocks([("a", f"<p>{self.LONG_OLD}</p>")])
+        original = self.translate("a", self.LONG_OLD, self.LONG_TRANSLATION)
+        StringTranslation.objects.create(
+            translation_of=original.translation_of,
+            context=original.context,
+            locale=de_locale,
+            data="Der erste Absatz beschreibt einen Ausflug",
+            translation_type=StringTranslation.TRANSLATION_TYPE_MANUAL,
+        )
+
+        self.set_blocks([("b", f"<p>{self.LONG_NEW}</p>")])
+
+        carried = StringTranslation.objects.filter(
+            context__path="test_streamfield.b"
+        ).values_list("locale__language_code", "data")
+        self.assertEqual(
+            dict(carried),
+            {
+                "fr": self.LONG_TRANSLATION,
+                "de": "Der erste Absatz beschreibt einen Ausflug",
+            },
+        )
+
     def test_duplicated_block_gets_its_own_copy_and_the_original_keeps_its_own(self):
         self.set_blocks(
             [

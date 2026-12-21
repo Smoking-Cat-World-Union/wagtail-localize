@@ -4,7 +4,9 @@ from wagtail_localize.outdated import (
     OUTDATED_KIND_FORMATTING,
     OUTDATED_KIND_TEXT,
     SPACING,
+    Donor,
     classify_change,
+    comparable,
     normalise_spacing,
     pair_changes,
     plan_carry_over,
@@ -14,6 +16,7 @@ from wagtail_localize.outdated import (
 
 
 THRESHOLD = 0.5
+CROSS_BLOCK_THRESHOLD = 0.8
 
 
 class TestNormaliseSpacing(SimpleTestCase):
@@ -32,38 +35,40 @@ class TestNormaliseSpacing(SimpleTestCase):
                 )
 
 
+def classify(new_data, old_data, threshold):
+    return classify_change(comparable(new_data), comparable(old_data), threshold)
+
+
 class TestClassifyChange(SimpleTestCase):
     def test_no_break_space_swap_is_spacing(self):
-        self.assertEqual(
-            classify_change("Jede v  Praze", "Jede v Praze", THRESHOLD), SPACING
-        )
+        self.assertEqual(classify("Jede v  Praze", "Jede v Praze", THRESHOLD), SPACING)
 
     def test_added_inline_tag_is_formatting(self):
         self.assertEqual(
-            classify_change("Jede <b>do</b> Prahy", "Jede do Prahy", THRESHOLD),
+            classify("Jede <b>do</b> Prahy", "Jede do Prahy", THRESHOLD),
             OUTDATED_KIND_FORMATTING,
         )
 
     def test_line_break_separates_words(self):
         self.assertEqual(
-            classify_change("Jede<br/>do Prahy", "Jede do Prahy", THRESHOLD),
+            classify("Jede<br/>do Prahy", "Jede do Prahy", THRESHOLD),
             OUTDATED_KIND_FORMATTING,
         )
 
     def test_added_link_is_formatting(self):
         self.assertEqual(
-            classify_change('Jede do <a id="a1">Prahy</a>', "Jede do Prahy", THRESHOLD),
+            classify('Jede do <a id="a1">Prahy</a>', "Jede do Prahy", THRESHOLD),
             OUTDATED_KIND_FORMATTING,
         )
 
     def test_one_word_changed_in_a_long_sentence_is_text(self):
         old = "Dnes jedeme spolu na dlouhy vylet do hor kolem Prahy"
         new = "Dnes jedeme spolu na kratky vylet do hor kolem Prahy"
-        self.assertEqual(classify_change(new, old, THRESHOLD), OUTDATED_KIND_TEXT)
+        self.assertEqual(classify(new, old, THRESHOLD), OUTDATED_KIND_TEXT)
 
     def test_unrelated_sentence_is_not_a_change(self):
         self.assertIsNone(
-            classify_change(
+            classify(
                 "Hrajeme zitra v poledne na novem hristi",
                 "Dnes jedeme spolu na dlouhy vylet do hor kolem Prahy",
                 THRESHOLD,
@@ -185,6 +190,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 )
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "old", SPACING)])
@@ -204,6 +212,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 )
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_FORMATTING)])
@@ -228,6 +239,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 ),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "plain", SPACING)])
@@ -247,6 +261,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 )
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_TEXT)])
@@ -269,6 +286,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 )
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("moved", "old", SPACING)])
@@ -289,6 +309,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 )
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(
@@ -314,6 +337,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 donor("current", "ctx-a", "stream.a", "Jede v Praze na vylet"),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "current", SPACING)])
@@ -333,6 +359,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 ),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "removed", SPACING)])
@@ -354,6 +383,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 ),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "live", SPACING)])
@@ -382,6 +414,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 ),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "same-column", SPACING)])
@@ -408,6 +443,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 ),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "newer", SPACING)])
@@ -421,6 +459,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 donor("live", "ctx-a", "stream.a", "Jede v Praze na vylet"),
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [])
@@ -440,6 +481,9 @@ class TestPlanCarryOver(SimpleTestCase):
                 )
             ],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("new", "old", SPACING)])
@@ -451,6 +495,9 @@ class TestPlanCarryOver(SimpleTestCase):
             ],
             donors=[donor("original", "ctx-a", "stream.a", "Jede v Praze na vylet")],
             threshold=THRESHOLD,
+            kept=[],
+            previous=[],
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
         )
 
         self.assertEqual(pairs, [("copy", "original", SPACING)])
@@ -458,6 +505,222 @@ class TestPlanCarryOver(SimpleTestCase):
 
 HREF_A = {"href": "https://example.com/a"}
 HREF_B = {"href": "https://example.com/b"}
+
+
+# Long enough that neither the minimum length nor one changed word is near a limit
+MOVED_OLD = (
+    "Prvni odstavec popisuje dnesni vylet do hor kolem Prahy a pripomina vsem hracum, "
+    "aby si s sebou vzali teple obleceni, svacinu, piti a dobrou naladu na celou cestu"
+)
+MOVED_NEW = MOVED_OLD.replace("dnesni", "zitrejsi")
+# Shares about two thirds of the words: an edit within a block, not a move
+HALF_REWRITTEN = MOVED_OLD.replace(
+    "teple obleceni, svacinu, piti a dobrou naladu na celou cestu",
+    "karty, bloky, tuzky, zetony i penize, protoze vecer hrajeme turnaj",
+)
+
+
+class TestPlanCarryOverOfMovedAndEditedText(SimpleTestCase):
+    def plan(self, recipients, donors, kept=(), previous=None, threshold=THRESHOLD):
+        return plan_carry_over(
+            recipients=recipients,
+            donors=donors,
+            kept=list(kept),
+            previous=self.before_sync(donors) if previous is None else previous,
+            threshold=threshold,
+            cross_block_threshold=CROSS_BLOCK_THRESHOLD,
+        )
+
+    def before_sync(self, donors):
+        """The strings behind the donors that were in the source until this sync."""
+        return [
+            (row.context_key, row.data)
+            for row in (Donor(*donor) for donor in donors)
+            if row.removed_now or not row.is_orphan
+        ]
+
+    def new(self, key, block, data):
+        return recipient(key, f"ctx-{block}", f"stream.{block}", data)
+
+    def removed(self, key, block, data):
+        return donor(
+            key,
+            f"ctx-{block}",
+            f"stream.{block}",
+            data,
+            orphan=True,
+            removed_now=True,
+        )
+
+    def test_moved_and_reworded_paragraph_is_a_text_match(self):
+        pairs = self.plan(
+            [self.new("new", "b", MOVED_NEW)], [self.removed("old", "a", MOVED_OLD)]
+        )
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_TEXT)])
+
+    def test_moving_needs_more_shared_words_than_an_edit_in_place(self):
+        new = [self.new("new", "b", HALF_REWRITTEN)]
+
+        self.assertEqual(self.plan(new, [self.removed("old", "a", MOVED_OLD)]), [])
+        self.assertEqual(
+            self.plan(new, [self.removed("old", "b", MOVED_OLD)]),
+            [("new", "old", OUTDATED_KIND_TEXT)],
+        )
+
+    def test_a_short_string_on_either_side_is_not_matched_by_similarity(self):
+        def plan_with_no_bar(new_data, old_data):
+            return plan_carry_over(
+                recipients=[self.new("new", "b", new_data)],
+                donors=[self.removed("old", "a", old_data)],
+                kept=[],
+                previous=[],
+                threshold=0,
+                cross_block_threshold=0,
+            )
+
+        self.assertEqual(plan_with_no_bar("Karta hrace", MOVED_OLD), [])
+        self.assertEqual(plan_with_no_bar(MOVED_NEW, "Karta hrace"), [])
+        self.assertEqual(len(plan_with_no_bar(MOVED_NEW, MOVED_OLD)), 1)
+
+    def test_edited_duplicate_of_a_live_paragraph_stays_unmatched(self):
+        pairs = self.plan(
+            [self.new("new", "b", MOVED_NEW)],
+            [donor("live", "ctx-a", "stream.a", MOVED_OLD)],
+            kept=[("ctx-a", MOVED_OLD)],
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_edited_duplicate_stays_unmatched_when_another_copy_is_removed(self):
+        pairs = self.plan(
+            [self.new("new", "b", MOVED_NEW)],
+            [
+                donor("live", "ctx-a", "stream.a", MOVED_OLD),
+                self.removed("other-copy", "c", MOVED_OLD),
+            ],
+            kept=[("ctx-a", MOVED_OLD)],
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_edited_duplicate_stays_unmatched_when_the_original_is_reverted(self):
+        pairs = self.plan(
+            [self.new("new", "b", MOVED_NEW)],
+            [
+                donor("reverted-to", "ctx-a", "stream.a", HALF_REWRITTEN),
+                self.removed("reverted-from", "a", MOVED_OLD),
+            ],
+            kept=[("ctx-a", HALF_REWRITTEN)],
+            previous=[("ctx-a", MOVED_OLD)],
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_untranslated_duplicate_gets_nothing_when_the_original_is_deleted(self):
+        original = self.removed("original", "a", MOVED_OLD)
+        duplicate = [("ctx-b", MOVED_NEW)]
+
+        for change, block, data in (
+            ("untouched", "b", MOVED_NEW),
+            ("edited", "b", MOVED_NEW + " zpatky"),
+            ("moved", "c", MOVED_NEW),
+        ):
+            with self.subTest(duplicate=change):
+                pairs = self.plan(
+                    [self.new("duplicate", block, data)],
+                    [original],
+                    previous=[("ctx-a", MOVED_OLD), *duplicate],
+                )
+                self.assertEqual(pairs, [])
+
+    def test_edited_duplicate_stays_unmatched_when_two_copies_are_removed(self):
+        pairs = self.plan(
+            [
+                self.new("moved", "c", MOVED_OLD),
+                self.new("new", "b", MOVED_NEW),
+            ],
+            [
+                self.removed("copy-1", "a", MOVED_OLD),
+                self.removed("copy-2", "d", MOVED_OLD),
+            ],
+        )
+
+        self.assertEqual([pair[0] for pair in pairs], ["moved"])
+
+    def test_edited_duplicate_stays_unmatched_when_the_revert_adds_formatting(self):
+        pairs = self.plan(
+            [
+                self.new("reverted", "a", f"<b>{MOVED_OLD}</b>"),
+                self.new("new", "b", MOVED_NEW + " zpatky"),
+            ],
+            [
+                donor("first", "ctx-a", "stream.a", MOVED_OLD, orphan=True),
+                self.removed("reverted-from", "a", MOVED_NEW),
+            ],
+        )
+
+        self.assertEqual(pairs, [("reverted", "first", OUTDATED_KIND_FORMATTING)])
+
+    def test_unrelated_kept_text_does_not_stop_a_move(self):
+        pairs = self.plan(
+            [self.new("new", "b", MOVED_NEW)],
+            [self.removed("old", "a", MOVED_OLD)],
+            kept=[("ctx-a", "Druhy odstavec vypravi o stare hospode na navsi")],
+        )
+
+        self.assertEqual(pairs, [("new", "old", OUTDATED_KIND_TEXT)])
+
+    def test_orphan_of_an_earlier_sync_stays_unmatched(self):
+        pairs = self.plan(
+            [self.new("new", "b", MOVED_NEW)],
+            [donor("old", "ctx-a", "stream.a", MOVED_OLD, orphan=True)],
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_one_removed_paragraph_serves_one_new_paragraph(self):
+        pairs = self.plan(
+            [
+                self.new("looser", "c", MOVED_NEW + " zpatky"),
+                self.new("closer", "b", MOVED_NEW),
+            ],
+            [self.removed("old", "a", MOVED_OLD)],
+        )
+
+        self.assertEqual(pairs, [("closer", "old", OUTDATED_KIND_TEXT)])
+
+    def test_edit_rejected_inside_its_block_is_not_accepted_as_a_move(self):
+        pairs = self.plan(
+            [self.new("new", "a", MOVED_NEW)],
+            [self.removed("old", "a", MOVED_OLD)],
+            threshold=1.0,
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_edited_duplicate_stays_unmatched_when_the_edit_in_place_is_rejected(self):
+        pairs = self.plan(
+            [
+                self.new("in-place", "a", MOVED_NEW),
+                self.new("duplicate", "b", MOVED_NEW + " zpatky"),
+            ],
+            [self.removed("old", "a", MOVED_OLD)],
+            threshold=1.0,
+        )
+
+        self.assertEqual(pairs, [])
+
+    def test_edit_in_place_takes_the_orphan_before_a_closer_text_elsewhere(self):
+        pairs = self.plan(
+            [
+                self.new("elsewhere", "b", MOVED_NEW),
+                self.new("in-place", "a", HALF_REWRITTEN),
+            ],
+            [self.removed("old", "a", MOVED_OLD)],
+        )
+
+        self.assertEqual(pairs, [("in-place", "old", OUTDATED_KIND_TEXT)])
 
 
 class TestRemapLinks(SimpleTestCase):

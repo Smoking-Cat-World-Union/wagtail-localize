@@ -60,6 +60,7 @@ from .compat import DATE_FORMAT
 from .fields import copy_synchronised_fields
 from .locales.components import LocaleComponentModelForm, register_locale_component
 from .outdated import (
+    DEFAULT_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD,
     DEFAULT_OUTDATED_SIMILARITY_THRESHOLD,
     OUTDATED_KIND_FORMATTING,
     OUTDATED_KIND_TEXT,
@@ -579,6 +580,10 @@ class TranslationSource(models.Model):
         seen_related_object_segment_ids = []
         seen_overridable_segment_ids = []
 
+        previous_strings = list(
+            self.stringsegment_set.values_list("context_id", "string__data")
+        )
+
         instance = self.as_instance()
         for segment in extract_segments(instance):
             if isinstance(segment, TemplateSegmentValue):
@@ -615,9 +620,9 @@ class TranslationSource(models.Model):
             id__in=seen_overridable_segment_ids
         ).delete()
 
-        self.carry_over_translations(stale_attrs)
+        self.carry_over_translations(stale_attrs, previous_strings)
 
-    def carry_over_translations(self, stale_attrs):
+    def carry_over_translations(self, stale_attrs, previous_strings):
         """
         Reuses the translations of sentences that were edited, moved or duplicated.
 
@@ -626,18 +631,25 @@ class TranslationSource(models.Model):
         new (context, string) without a translation while the old one is orphaned. For
         every target locale that has a `Translation` of this source, the whole object is
         matched at once (`outdated.plan_carry_over`): exact text first, from any block,
-        then formatting only, then a fuzzy match within the same block. Each untranslated
+        then formatting only, then a fuzzy match within the same block, then a fuzzy
+        match for text that moved and was reworded between two syncs. Each untranslated
         string gets a copy of its donor's translation, flagged as outdated unless the
-        change was whitespace only. The donor is left alone, so that reverting the source
-        finds it again.
+        change was whitespace only. The donor is left alone, so that reverting the
+        source finds it again.
 
         `stale_attrs` maps (context id, string id) to the link attributes of the segments
-        that were just deleted; see `outdated.remap_links`.
+        that were just deleted; see `outdated.remap_links`. `previous_strings` lists
+        (context id, string data) for everything the source held before this refresh.
         """
         threshold = getattr(
             settings,
             "WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD",
             DEFAULT_OUTDATED_SIMILARITY_THRESHOLD,
+        )
+        cross_block_threshold = getattr(
+            settings,
+            "WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD",
+            DEFAULT_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD,
         )
 
         segments = {}  # (context id, string id) -> StringSegment
@@ -656,11 +668,20 @@ class TranslationSource(models.Model):
                 segments=segments,
                 current_attrs=current_attrs,
                 stale_attrs=stale_attrs,
+                previous_strings=previous_strings,
                 threshold=threshold,
+                cross_block_threshold=cross_block_threshold,
             )
 
     def _carry_over_locale(
-        self, locale_id, segments, current_attrs, stale_attrs, threshold
+        self,
+        locale_id,
+        segments,
+        current_attrs,
+        stale_attrs,
+        previous_strings,
+        threshold,
+        cross_block_threshold,
     ):
         """One target locale's pass of `carry_over_translations`."""
         # Any row wins over a carry, errored ones included
@@ -676,6 +697,11 @@ class TranslationSource(models.Model):
         ]
         if not recipients:
             return
+        kept = [
+            (segment.context_id, segment.string.data)
+            for key, segment in segments.items()
+            if key in translated
+        ]
 
         donor_rows = list(
             StringTranslation.objects.filter(
@@ -703,7 +729,12 @@ class TranslationSource(models.Model):
 
         donor_rows_by_id = {row.id: row for row in donor_rows}
         for recipient_key, donor_id, kind in plan_carry_over(
-            recipients=recipients, donors=donors, threshold=threshold
+            recipients=recipients,
+            donors=donors,
+            kept=kept,
+            previous=previous_strings,
+            threshold=threshold,
+            cross_block_threshold=cross_block_threshold,
         ):
             context_id, string_id = recipient_key
             donor = donor_rows_by_id[donor_id]

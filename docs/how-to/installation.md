@@ -75,3 +75,12 @@ or the translation destination (e.g. translated page) is deleted.
 
 To disable the `Translation` object and keep the related data, such as translated strings or overrides,
 set `WAGTAILLOCALIZE_DISABLE_ON_DELETE = True` in your settings file.
+
+## Tuning how translations follow edited text
+
+When a source string changes, its translation is carried over to the new version and marked as outdated,
+provided the two versions share enough words. Both limits are a share from 0 to 1:
+
+- `WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD` (default `0.5`) applies to an edit within one block.
+- `WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD` (default `0.8`) applies to text that was moved to another
+  block and reworded between two syncs. Raise it to `1.0` to carry over only text that moved without a change of wording.

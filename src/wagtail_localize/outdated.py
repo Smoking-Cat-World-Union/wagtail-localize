@@ -24,6 +24,15 @@ from bs4 import BeautifulSoup
 # treated as an edit of the older one (`WAGTAILLOCALIZE_OUTDATED_SIMILARITY_THRESHOLD`).
 DEFAULT_OUTDATED_SIMILARITY_THRESHOLD = 0.5
 
+# The same share for text that was moved to another block and edited at once
+# (`WAGTAILLOCALIZE_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD`). Higher, because nothing
+# but the words themselves says that the two strings belong together.
+DEFAULT_OUTDATED_CROSS_BLOCK_SIMILARITY_THRESHOLD = 0.8
+
+# Shorter strings are never matched by similarity across blocks: two photo captions that
+# differ only in the name share as many of their words as a real edit does.
+CROSS_BLOCK_MIN_WORDS = 8
+
 OUTDATED_KIND_FORMATTING = "formatting"
 OUTDATED_KIND_TEXT = "text"
 
@@ -80,20 +89,40 @@ def word_ratio(text_a, text_b):
     return SequenceMatcher(None, text_a.split(), text_b.split()).ratio()
 
 
-def classify_change(new_data, old_data, threshold):
+# A source string in the forms the comparisons need, so that a string compared with many
+# others is not normalised again for each of them.
+Comparable = namedtuple("Comparable", "spacing text words")
+
+
+def comparable(data):
+    text = comparable_text(data)
+    return Comparable(normalise_spacing(data), text, text.split())
+
+
+def classify_change(new, old, threshold):
     """
-    Says how the source string `old_data` changed into `new_data`.
+    Says how the source string `old` changed into `new`, both given as `Comparable`.
 
     Returns `SPACING`, `OUTDATED_KIND_FORMATTING`, `OUTDATED_KIND_TEXT`, or None when
     the strings are too different to be considered the same sentence.
     """
-    if normalise_spacing(new_data) == normalise_spacing(old_data):
+    if new.spacing == old.spacing:
         return SPACING
-    if comparable_text(new_data) == comparable_text(old_data):
+    if new.text == old.text:
         return OUTDATED_KIND_FORMATTING
-    if similarity(new_data, old_data) >= threshold:
+    if shares_enough_words(new.words, old.words, threshold):
         return OUTDATED_KIND_TEXT
     return None
+
+
+def shares_enough_words(words_a, words_b, threshold):
+    matcher = SequenceMatcher(None, words_a, words_b)
+    # The quick ratios are cheap upper bounds, so most unrelated pairs stop there.
+    return (
+        matcher.real_quick_ratio() >= threshold
+        and matcher.quick_ratio() >= threshold
+        and matcher.ratio() >= threshold
+    )
 
 
 def pair_changes(new_strings, orphans, threshold):
@@ -115,9 +144,13 @@ def pair_changes(new_strings, orphans, threshold):
         equally good orphans, the one listed first wins.
     """
     candidates = []
+    comparable_orphans = [comparable(orphan_data) for _key, orphan_data in orphans]
     for new_index, (new_key, new_data) in enumerate(new_strings):
+        comparable_new = comparable(new_data)
         for orphan_index, (orphan_key, orphan_data) in enumerate(orphans):
-            kind = classify_change(new_data, orphan_data, threshold)
+            kind = classify_change(
+                comparable_new, comparable_orphans[orphan_index], threshold
+            )
             if kind is None:
                 continue
             # Compare the visible text first; the markup-aware score only separates
@@ -282,7 +315,9 @@ EXACT_TIERS = (
 )
 
 
-def plan_carry_over(recipients, donors, threshold):
+def plan_carry_over(
+    recipients, donors, kept, previous, threshold, cross_block_threshold
+):
     """
     Decides which translation each untranslated string of an object is carried from.
 
@@ -291,6 +326,7 @@ def plan_carry_over(recipients, donors, threshold):
     block that lost its sentence to an edit could spend an orphan on a weak fuzzy match
     while the exact twin of that sentence, in another block, stays untranslated. For the
     same reason an orphan used by an exact match is not also offered to a fuzzy one.
+    Text that was moved and reworded in one edit comes last, under its own threshold.
 
     Among equally strong exact donors the first wins (see `donor_preference`).
 
@@ -300,6 +336,12 @@ def plan_carry_over(recipients, donors, threshold):
         donors: list of (key, context_key, context_path, data, is_orphan, removed_now,
             is_outdated, updated_at) for every translation of the object in the locale.
             An orphan's (context, string) is no longer current.
+        kept: list of (context_key, data) for the current strings that are not
+            recipients, because they already have a row in the locale.
+        previous: list of (context_key, data) for every string the object held before
+            this sync, translated or not.
+        threshold: the minimum `similarity` for an edit within one block.
+        cross_block_threshold: the minimum `similarity` for an edit of moved text.
 
     Returns:
         list of (recipient_key, donor_key, kind), `kind` as in `classify_change`.
@@ -311,6 +353,18 @@ def plan_carry_over(recipients, donors, threshold):
     served = {recipient_key for recipient_key, _donor_key, _kind in pairs}
     used_donors = {donor_key for _recipient_key, donor_key, _kind in pairs}
     pairs += same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold)
+    served = {recipient_key for recipient_key, _donor_key, _kind in pairs}
+    used_donors = {donor_key for _recipient_key, donor_key, _kind in pairs}
+    pairs += cross_block_fuzzy_pairs(
+        recipients,
+        donors,
+        kept,
+        previous,
+        served,
+        used_donors,
+        threshold,
+        cross_block_threshold,
+    )
     return pairs
 
 
@@ -405,3 +459,95 @@ def same_block_fuzzy_pairs(recipients, donors, served, used_donors, threshold):
             threshold=threshold,
         )
     return pairs
+
+
+def cross_block_fuzzy_pairs(
+    recipients,
+    donors,
+    kept,
+    previous,
+    served,
+    used_donors,
+    threshold,
+    cross_block_threshold,
+):
+    """
+    Fuzzy matches for text moved to another block and reworded before the next sync.
+
+    Only strings this very sync removed take part, and only when no other version of
+    them was in the object before the sync, is settled in it now, or is in their own
+    block. Next to a second version, a similar new string is as likely a duplicate that
+    differs on purpose (another date or name) as the moved text. Settled strings are the
+    `kept` ones and the recipients an earlier tier has served.
+
+    What counts as another version follows the two thresholds: the cross-block one
+    elsewhere, the lower of both in the string's own block. Several new versions in other
+    blocks are not told apart: the closest one takes the translation.
+    """
+    unserved = [recipient for recipient in recipients if recipient.key not in served]
+    new_strings = [
+        (recipient.key, recipient.data)
+        for recipient in unserved
+        if is_long_enough_to_move(recipient.data)
+    ]
+    if not new_strings:
+        return []
+
+    settled = kept + [
+        (recipient.context_key, recipient.data)
+        for recipient in recipients
+        if recipient.key in served
+    ]
+    # A set, as a string that did not change is in both lists
+    others = [
+        (context_key, data, comparable(data).words)
+        for context_key, data in {*settled, *previous}
+    ]
+    unserved_words = {}  # context key -> words of each unserved string of the block
+    for recipient in unserved:
+        unserved_words.setdefault(recipient.context_key, []).append(
+            comparable(recipient.data).words
+        )
+    own_block_threshold = min(threshold, cross_block_threshold)
+
+    def has_other_version(donor):
+        words = comparable(donor.data).words
+        own_block = [
+            other_words
+            for context_key, data, other_words in others
+            if context_key == donor.context_key and data != donor.data
+        ] + unserved_words.get(donor.context_key, [])
+        elsewhere = [
+            other_words
+            for context_key, _data, other_words in others
+            if context_key != donor.context_key
+        ]
+        return any(
+            shares_enough_words(other_words, words, own_block_threshold)
+            for other_words in own_block
+        ) or any(
+            shares_enough_words(other_words, words, cross_block_threshold)
+            for other_words in elsewhere
+        )
+
+    removed = sorted(
+        (
+            donor
+            for donor in donors
+            if donor.removed_now
+            and donor.key not in used_donors
+            and is_long_enough_to_move(donor.data)
+            and not has_other_version(donor)
+        ),
+        key=lambda donor: donor.updated_at,
+        reverse=True,
+    )
+    return pair_changes(
+        new_strings=new_strings,
+        orphans=[(donor.key, donor.data) for donor in removed],
+        threshold=cross_block_threshold,
+    )
+
+
+def is_long_enough_to_move(data):
+    return len(comparable_text(data).split()) >= CROSS_BLOCK_MIN_WORDS
