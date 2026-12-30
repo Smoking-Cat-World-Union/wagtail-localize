@@ -1,6 +1,6 @@
 from django import forms
 from django.contrib import messages
-from django.contrib.admin.utils import quote, unquote
+from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404
@@ -16,6 +16,7 @@ from wagtail.models import Locale, TranslatableMixin
 from wagtail.snippets.views.snippets import get_snippet_model_from_url_params
 
 from wagtail_localize.components import TranslationComponentManager
+from wagtail_localize.models import get_edit_url
 from wagtail_localize.operations import translate_object, translate_page_subtree
 from wagtail_localize.tasks import background
 
@@ -239,17 +240,9 @@ class SubmitSnippetTranslationView(SubmitTranslationView):
         return snippet
 
     def get_default_success_url(self, translated_snippet=None):
-        pk = self.kwargs["pk"]
-
-        if translated_snippet:
-            # If the editor chose a single locale to translate to, redirect to
-            # the newly translated snippet's edit view.
-            pk = translated_snippet.pk
-
-        return reverse(
-            self.object.snippet_viewset.get_url_name("edit"),
-            args=[quote(pk)],
-        )
+        # If the editor chose a single locale to translate to, redirect to
+        # the newly translated snippet's edit view.
+        return get_edit_url(translated_snippet or self.object)
 
     def get_success_message(self, locales):
         return _(

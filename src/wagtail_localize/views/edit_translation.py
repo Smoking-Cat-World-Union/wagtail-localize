@@ -61,6 +61,7 @@ from wagtail_localize.models import (
     StringTranslation,
     Translation,
     TranslationSource,
+    get_edit_url,
 )
 from wagtail_localize.segments import StringSegmentValue
 
@@ -735,22 +736,6 @@ def edit_translation(request, translation: Translation, instance):
             }
         )
 
-    def get_edit_url(instance):
-        if isinstance(instance, Page):
-            return reverse("wagtailadmin_pages:edit", args=[instance.id])
-
-        elif instance._meta.model in get_snippet_models():
-            return reverse(
-                instance.snippet_viewset.get_url_name("edit"),
-                args=[quote(instance.pk)],
-            )
-
-        elif "wagtail_localize.modeladmin" in settings.INSTALLED_APPS:
-            return reverse(
-                f"{instance._meta.app_label}_{instance._meta.model_name}_modeladmin_edit",
-                args=[quote(instance.pk)],
-            )
-
     def get_delete_url(instance):
         if isinstance(instance, Page):
             return reverse("wagtailadmin_pages:delete", args=[instance.id])
@@ -1173,20 +1158,7 @@ def restart_translation(request, translation, instance):
 
     messages.success(request, _("Translation has been restarted."))
 
-    if isinstance(instance, Page):
-        return redirect("wagtailadmin_pages:edit", instance.id)
-    elif instance._meta.model in get_snippet_models():
-        return redirect(
-            reverse(
-                instance.snippet_viewset.get_url_name("edit"),
-                args=[quote(instance.pk)],
-            )
-        )
-    elif "wagtail_localize.modeladmin" in settings.INSTALLED_APPS:
-        return redirect(
-            f"{instance._meta.app_label}_{instance._meta.model_name}_modeladmin_edit",
-            instance_pk=quote(instance.pk),
-        )
+    return redirect(get_edit_url(instance))
 
 
 @api_view(["PUT", "DELETE"])

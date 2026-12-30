@@ -1,7 +1,7 @@
-from django.contrib.admin.utils import quote
-from django.urls import reverse
 from rest_framework import fields, serializers, viewsets
 from wagtail.snippets.views.snippets import get_snippet_model_from_url_params
+
+from wagtail_localize.models import get_edit_url
 
 
 class BaseSnippetSerializer(serializers.ModelSerializer):
@@ -13,10 +13,7 @@ class BaseSnippetSerializer(serializers.ModelSerializer):
         return str(instance)
 
     def get_edit_url(self, instance):
-        return reverse(
-            instance.snippet_viewset.get_url_name("edit"),
-            args=[quote(instance.pk)],
-        )
+        return get_edit_url(instance)
 
 
 class SnippetViewSet(viewsets.ModelViewSet):

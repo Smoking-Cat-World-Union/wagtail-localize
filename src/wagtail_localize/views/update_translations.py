@@ -3,7 +3,6 @@ import contextlib
 from django import forms
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.admin.utils import quote
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
@@ -18,7 +17,7 @@ from wagtail.snippets.models import get_snippet_models
 from wagtail.utils.version import get_main_version
 
 from wagtail_localize.machine_translators import get_machine_translator
-from wagtail_localize.models import TranslationSource
+from wagtail_localize.models import TranslationSource, get_edit_url
 from wagtail_localize.views.edit_translation import (
     apply_machine_translation,
     user_can_edit_instance,
@@ -101,30 +100,11 @@ class UpdateTranslationsView(SingleObjectMixin, TemplateView):
             return reverse("wagtailadmin_explore", args=[instance.get_parent().id])
 
         elif instance._meta.model in get_snippet_models():
-            return reverse(
-                instance.snippet_viewset.get_url_name("edit"),
-                args=[quote(instance.pk)],
-            )
+            return get_edit_url(instance)
 
         elif "wagtail_localize.modeladmin" in settings.INSTALLED_APPS:
             return reverse(
                 f"{instance._meta.app_label}_{instance._meta.model_name}_modeladmin_index"
-            )
-
-    def get_edit_url(self, instance):
-        if isinstance(instance, Page):
-            return reverse("wagtailadmin_pages:edit", args=[instance.id])
-
-        elif instance._meta.model in get_snippet_models():
-            return reverse(
-                instance.snippet_viewset.get_url_name("edit"),
-                args=[quote(instance.pk)],
-            )
-
-        elif "wagtail_localize.modeladmin" in settings.INSTALLED_APPS:
-            return reverse(
-                f"{instance._meta.app_label}_{instance._meta.model_name}_modeladmin_edit",
-                args=[quote(instance.pk)],
             )
 
     def get_context_data(self, **kwargs):
@@ -135,9 +115,7 @@ class UpdateTranslationsView(SingleObjectMixin, TemplateView):
                     {
                         "title": str(translation.get_target_instance()),
                         "locale": translation.target_locale,
-                        "edit_url": self.get_edit_url(
-                            translation.get_target_instance()
-                        ),
+                        "edit_url": get_edit_url(translation.get_target_instance()),
                     }
                     for translation in self.object.translations.filter(
                         enabled=True
