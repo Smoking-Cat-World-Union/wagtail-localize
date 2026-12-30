@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A translated page title with special characters, such as "&", shows its plain text as the page's draft title. It used to show the escaped HTML, e.g. "Rock &amp; Roll".
 - Deleting a translation in the translation editor while the server does not answer shows the server error, instead of staying in the saving state.
 - Saving, deleting or failing a translation of a sentence repeated within one field applies to every occurrence of it, not only the one clicked.
+- Fix `NoReverseMatch` errors when translating snippets registered with a custom admin or chooser URL namespace
 
 ## [1.15] - 2026-11-23
 
